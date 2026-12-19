@@ -138,6 +138,8 @@ export function FreeFireArena({
   const envDoorsRef = useRef<InteractiveDoor[]>([]);
   const mountedHorseIdRef = useRef<number | null>(null);
   const nearbyHorseIdRef = useRef<number | null>(null);
+  const mountedCarriageIdRef = useRef<number | null>(null);
+  const nearbyCarriageIdRef = useRef<number | null>(null);
   const nearbyDoorRef = useRef<InteractiveDoor | null>(null);
   const combatAlertRef = useRef({ x: 0, z: 0, timer: 0 });
   const enemiesRef = useRef<EnemyTarget3D[]>([]);
@@ -154,7 +156,8 @@ export function FreeFireArena({
     z: 6,
     vy: 0,
     grounded: true,
-    yaw: 0, // radians, 0 faces -Z
+    yaw: 0, // character facing radians, 0 faces -Z
+    camYaw: 0, // camera orbit radians (orbits freely while idle!)
     pitch: -0.06,
     posture: 'stand' as Posture,
     walkPhase: 0,
@@ -235,6 +238,8 @@ export function FreeFireArena({
   const lastLiveTipRef = useRef<string>('');
   const [isMounted, setIsMounted] = useState(false);
   const [nearbyHorseId, setNearbyHorseId] = useState<number | null>(null);
+  const [isDrivingCarriage, setIsDrivingCarriage] = useState(false);
+  const [nearbyCarriageId, setNearbyCarriageId] = useState<number | null>(null);
   const [nearbyDoorState, setNearbyDoorState] = useState<{ id: number; open: boolean } | null>(null);
   const [selectedHudId, setSelectedHudId] = useState<HudControlId>('fire');
   const hudDragRef = useRef<{ id: HudControlId; pointerId: number } | null>(null);
@@ -393,11 +398,29 @@ export function FreeFireArena({
     const wl = worldLifeRef.current;
     if (!wl) return;
     const st = playerStateRef.current;
+    const rig = rigRef.current;
+
+    if (mountedCarriageIdRef.current !== null) {
+      const id = mountedCarriageIdRef.current;
+      wl.dismountCarriage(id, st.x, st.z, st.yaw);
+      st.x = Math.max(-WORLD_BOUND + 1, Math.min(WORLD_BOUND - 1, st.x + Math.cos(st.yaw) * 2.1));
+      st.z = Math.max(-WORLD_BOUND + 1, Math.min(WORLD_BOUND - 1, st.z - Math.sin(st.yaw) * 2.1));
+      mountedCarriageIdRef.current = null;
+      if (rig) {
+        rig.leftLegPivot.rotation.set(0, 0, 0);
+        rig.rightLegPivot.rotation.set(0, 0, 0);
+        rig.leftKneePivot.rotation.x = 0;
+        rig.rightKneePivot.rotation.x = 0;
+      }
+      setIsDrivingCarriage(false);
+      playTap(mutedRef.current);
+      return;
+    }
+
     if (mountedHorseIdRef.current !== null) {
       const id = mountedHorseIdRef.current;
       wl.dismountHorse(id, st.x + Math.cos(st.yaw) * 1.1, st.z - Math.sin(st.yaw) * 1.1, st.yaw);
       mountedHorseIdRef.current = null;
-      const rig = rigRef.current;
       if (rig) {
         rig.leftLegPivot.rotation.set(0, 0, 0);
         rig.rightLegPivot.rotation.set(0, 0, 0);
@@ -408,12 +431,25 @@ export function FreeFireArena({
       playTap(mutedRef.current);
       return;
     }
-    const targetId = nearbyHorseIdRef.current;
-    if (targetId !== null && wl.mountHorse(targetId)) {
-      mountedHorseIdRef.current = targetId;
+
+    const targetHorseId = nearbyHorseIdRef.current;
+    if (targetHorseId !== null && wl.mountHorse(targetHorseId)) {
+      mountedHorseIdRef.current = targetHorseId;
+      st.yaw = st.camYaw;
       st.posture = 'stand';
       setPosture('stand');
       setIsMounted(true);
+      playTap(mutedRef.current);
+      return;
+    }
+
+    const targetCarriageId = nearbyCarriageIdRef.current;
+    if (targetCarriageId !== null && wl.mountCarriage(targetCarriageId)) {
+      mountedCarriageIdRef.current = targetCarriageId;
+      st.yaw = st.camYaw;
+      st.posture = 'stand';
+      setPosture('stand');
+      setIsDrivingCarriage(true);
       playTap(mutedRef.current);
     }
   }, []);
@@ -790,15 +826,19 @@ export function FreeFireArena({
         st.abilityTimer = Math.max(0, st.abilityTimer - dt);
       }
 
-      // Compute camera-relative movement vector with smooth acceleration & deceleration inertia
-      _forward.set(-Math.sin(st.yaw), 0, -Math.cos(st.yaw));
-      _right.set(Math.cos(st.yaw), 0, -Math.sin(st.yaw));
+      // Compute camera-relative movement vector using camYaw (screen orbits freely while idle!)
+      _forward.set(-Math.sin(st.camYaw), 0, -Math.cos(st.camYaw));
+      _right.set(Math.cos(st.camYaw), 0, -Math.sin(st.camYaw));
 
       const mvCfg = movementSettingsRef.current;
       const ridingNow = mountedHorseIdRef.current !== null;
-      const baseSpeed = ridingNow
-        ? 16.5 * mvCfg.moveSpeed
-        : (st.posture === 'prone' ? 2.8 : st.posture === 'crouch' ? 5.4 : 9.0) * mvCfg.moveSpeed;
+      const drivingNow = mountedCarriageIdRef.current !== null;
+      const ridingVehicle = ridingNow || drivingNow;
+      const baseSpeed = drivingNow
+        ? 12.5 * mvCfg.moveSpeed
+        : ridingNow
+          ? 16.5 * mvCfg.moveSpeed
+          : (st.posture === 'prone' ? 2.8 : st.posture === 'crouch' ? 5.4 : 9.0) * mvCfg.moveSpeed;
       const maxSpeed = baseSpeed * (st.abilityTimer > 0 ? 1.35 : 1);
 
       let targetVx = 0;
@@ -816,13 +856,22 @@ export function FreeFireArena({
         targetVz = (_right.z * nx - _forward.z * nz) * maxSpeed;
       }
 
-      const accel = (st.grounded ? (movingMag > 0.05 ? (ridingNow ? 14 : 24) : (ridingNow ? 11 : 20)) : 12) * mvCfg.agility;
+      // Only rotate the character body with the camera when walking, attacking, or riding/driving
+      if (movingMag > 0.05 || st.slashTimer > 0 || ridingVehicle) {
+        let diff = st.camYaw - st.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        const turnRate = st.slashTimer > 0 ? 18 : ridingVehicle ? 10 : 14;
+        st.yaw += diff * Math.min(1, dt * turnRate);
+      }
+
+      const accel = (st.grounded ? (movingMag > 0.05 ? (ridingVehicle ? 14 : 24) : (ridingVehicle ? 11 : 20)) : 12) * mvCfg.agility;
       st.velX = THREE.MathUtils.damp(st.velX, targetVx, accel, dt);
       st.velZ = THREE.MathUtils.damp(st.velZ, targetVz, accel, dt);
 
       const rawNextX = Math.max(-WORLD_BOUND, Math.min(WORLD_BOUND, st.x + st.velX * dt));
       const rawNextZ = Math.max(-WORLD_BOUND, Math.min(WORLD_BOUND, st.z + st.velZ * dt));
-      const resolvedPlayer = env.resolveCollisions(rawNextX, rawNextZ, ridingNow ? 0.85 : 0.45);
+      const resolvedPlayer = env.resolveCollisions(rawNextX, rawNextZ, drivingNow ? 1.5 : ridingNow ? 0.85 : 0.45);
       st.x = resolvedPlayer.x;
       st.z = resolvedPlayer.z;
 
@@ -865,11 +914,17 @@ export function FreeFireArena({
       }
       st.landSquash = THREE.MathUtils.damp(st.landSquash, 0, 18, dt);
 
-      // Animate character root transform (seated in saddle when riding a horse!)
-      rig.root.position.set(st.x, st.y + (ridingNow ? 1.02 : 0), st.z);
-      rig.root.rotation.y = st.yaw;
-      if (ridingNow && mountedHorseIdRef.current !== null) {
-        worldLife.updateMountedHorse(mountedHorseIdRef.current, dt, st.x, st.z, st.yaw, currentSpeed, mutedRef.current);
+      // Animate character root transform (seated in saddle or carriage bench!)
+      if (drivingNow && mountedCarriageIdRef.current !== null) {
+        rig.root.position.set(st.x - Math.sin(st.yaw) * 0.48, st.y + 1.15, st.z - Math.cos(st.yaw) * 0.48);
+        rig.root.rotation.y = st.yaw;
+        worldLife.updateMountedCarriage(mountedCarriageIdRef.current, dt, st.x, st.z, st.yaw, currentSpeed, mutedRef.current);
+      } else {
+        rig.root.position.set(st.x, st.y + (ridingNow ? 1.02 : 0), st.z);
+        rig.root.rotation.y = st.yaw;
+        if (ridingNow && mountedHorseIdRef.current !== null) {
+          worldLife.updateMountedHorse(mountedHorseIdRef.current, dt, st.x, st.z, st.yaw, currentSpeed, mutedRef.current);
+        }
       }
       env.updateDoors(dt);
       const klx = st.x + 16;
@@ -907,21 +962,27 @@ export function FreeFireArena({
       rig.bodyGroup.rotation.z = THREE.MathUtils.damp(rig.bodyGroup.rotation.z, strafeRoll, 20, dt);
       rig.bodyGroup.rotation.y = THREE.MathUtils.damp(rig.bodyGroup.rotation.y, hipTurn, 18, dt);
 
-      // Samurai Suriashi / Kamae Footwork (or straddled riding legs when on horseback!)
-      if (ridingNow) {
+      // Samurai Suriashi / Kamae Footwork (or seated pose on horse / carriage bench!)
+      if (drivingNow) {
+        const bounce = currentSpeed > 0.8 ? Math.sin(st.walkPhase * 1.1) * 0.035 : 0;
+        rig.leftLegPivot.rotation.set(1.18 + bounce, 0, -0.08);
+        rig.rightLegPivot.rotation.set(1.18 - bounce, 0, 0.08);
+        rig.leftKneePivot.rotation.x = -1.32;
+        rig.rightKneePivot.rotation.x = -1.32;
+      } else if (ridingNow) {
         const bounce = currentSpeed > 0.8 ? Math.sin(st.walkPhase * 1.4) * 0.06 : 0;
         rig.leftLegPivot.rotation.set(0.32 + bounce, 0, -0.36);
         rig.rightLegPivot.rotation.set(0.32 - bounce, 0, 0.36);
         rig.leftKneePivot.rotation.x = -0.82;
         rig.rightKneePivot.rotation.x = -0.82;
       } else {
-        // Always restore legs to normal straight alignment when off the horse
+        // Always restore legs to normal straight alignment when off the horse/carriage
         rig.leftLegPivot.rotation.z = THREE.MathUtils.damp(rig.leftLegPivot.rotation.z, 0, 26, dt);
         rig.rightLegPivot.rotation.z = THREE.MathUtils.damp(rig.rightLegPivot.rotation.z, 0, 26, dt);
         rig.leftLegPivot.rotation.y = THREE.MathUtils.damp(rig.leftLegPivot.rotation.y, 0, 26, dt);
         rig.rightLegPivot.rotation.y = THREE.MathUtils.damp(rig.rightLegPivot.rotation.y, 0, 26, dt);
       }
-      if (ridingNow) {
+      if (ridingVehicle) {
         // legs handled above
       } else if (st.posture === 'prone') {
         const crawl = speedNorm > 0.08 ? Math.sin(st.walkPhase) * 0.22 : 0;
@@ -1451,24 +1512,28 @@ export function FreeFireArena({
         camera.updateProjectionMatrix();
       }
 
-      const camHeightOffset = ridingNow
-        ? 3.15
-        : st.posture === 'prone'
-          ? 0.78
-          : st.posture === 'crouch'
-            ? 1.48
-            : 2.18;
-      const aimShoulderY = ridingNow
-        ? 2.25
-        : st.posture === 'prone'
-          ? 0.45
-          : st.posture === 'crouch'
-            ? 1.1
-            : 1.55;
+      const camHeightOffset = drivingNow
+        ? 3.85
+        : ridingNow
+          ? 3.15
+          : st.posture === 'prone'
+            ? 0.78
+            : st.posture === 'crouch'
+              ? 1.48
+              : 2.18;
+      const aimShoulderY = drivingNow
+        ? 2.45
+        : ridingNow
+          ? 2.25
+          : st.posture === 'prone'
+            ? 0.45
+            : st.posture === 'crouch'
+              ? 1.1
+              : 1.55;
 
-      const sinYaw = Math.sin(st.yaw);
-      const cosYaw = Math.cos(st.yaw);
-      const dist = activeScope.camDist + (ridingNow ? 1.65 : 0);
+      const sinYaw = Math.sin(st.camYaw);
+      const cosYaw = Math.cos(st.camYaw);
+      const dist = activeScope.camDist + (drivingNow ? 3.8 : ridingNow ? 1.65 : 0);
       const rightOff = activeScope.camRight;
 
       const desiredCamX = st.x + sinYaw * dist + cosYaw * rightOff + shakeX;
@@ -1890,17 +1955,29 @@ export function FreeFireArena({
           zone: getOpenWorldZone(st.x, st.z),
         });
 
-        // Update contextual proximity prompts for rideable horses & house sliding doors!
-        if (mountedHorseIdRef.current === null) {
+        // Update contextual proximity prompts for rideable horses, drivable carriages & house sliding doors!
+        if (mountedHorseIdRef.current === null && mountedCarriageIdRef.current === null) {
           const nearH = worldLife.findNearestMountableHorse(st.x, st.z, 4.4);
           const nextHId = nearH ? nearH.id : null;
           if (nextHId !== nearbyHorseIdRef.current) {
             nearbyHorseIdRef.current = nextHId;
             setNearbyHorseId(nextHId);
           }
-        } else if (nearbyHorseIdRef.current !== null) {
-          nearbyHorseIdRef.current = null;
-          setNearbyHorseId(null);
+          const nearC = worldLife.findNearestCarriage(st.x, st.z, 5.2);
+          const nextCId = nearC ? nearC.id : null;
+          if (nextCId !== nearbyCarriageIdRef.current) {
+            nearbyCarriageIdRef.current = nextCId;
+            setNearbyCarriageId(nextCId);
+          }
+        } else {
+          if (nearbyHorseIdRef.current !== null) {
+            nearbyHorseIdRef.current = null;
+            setNearbyHorseId(null);
+          }
+          if (nearbyCarriageIdRef.current !== null) {
+            nearbyCarriageIdRef.current = null;
+            setNearbyCarriageId(null);
+          }
         }
 
         let bestDoor: InteractiveDoor | null = null;
@@ -2017,7 +2094,7 @@ export function FreeFireArena({
       const sc = SCOPE_OPTIONS.find((s) => s.id === scopeRef.current) ?? SCOPE_OPTIONS[0];
       const mult = (0.32 + (cfg[sc.configKey] / 200) * 1.98) * (0.72 + ((cfg.dpi - 320) / 640) * 0.65);
       const st = playerStateRef.current;
-      st.yaw -= e.movementX * 0.0024 * mult;
+      st.camYaw -= e.movementX * 0.0024 * mult;
       st.pitch = Math.max(-0.55, Math.min(0.62, st.pitch - e.movementY * 0.0021 * mult));
     };
 
@@ -2061,7 +2138,7 @@ export function FreeFireArena({
     const { dx, dy } = mapDelta(rawDx, rawDy);
     const mult = getLiveSensMultiplier();
     const st = playerStateRef.current;
-    st.yaw -= dx * 0.0044 * mult;
+    st.camYaw -= dx * 0.0044 * mult;
     st.pitch = Math.max(-0.58, Math.min(0.66, st.pitch - dy * 0.0038 * mult));
   };
 
@@ -2128,7 +2205,7 @@ export function FreeFireArena({
     const { dx, dy } = mapDelta(rawDx, rawDy);
     const mult = getLiveSensMultiplier();
     const st = playerStateRef.current;
-    st.yaw -= dx * 0.0048 * mult;
+    st.camYaw -= dx * 0.0048 * mult;
     st.pitch = Math.max(-0.58, Math.min(0.66, st.pitch - dy * 0.0042 * mult));
   };
 
@@ -2248,6 +2325,7 @@ export function FreeFireArena({
       vy: 0,
       grounded: true,
       yaw: 0,
+      camYaw: 0,
       pitch: -0.06,
       posture: 'stand',
       walkPhase: 0,
@@ -2279,8 +2357,12 @@ export function FreeFireArena({
     combatAlertRef.current.timer = 0;
     mountedHorseIdRef.current = null;
     nearbyHorseIdRef.current = null;
+    mountedCarriageIdRef.current = null;
+    nearbyCarriageIdRef.current = null;
     setIsMounted(false);
     setNearbyHorseId(null);
+    setIsDrivingCarriage(false);
+    setNearbyCarriageId(null);
     envDoorsRef.current.forEach((d) => {
       d.open = false;
       d.slideProgress = 0;
@@ -2880,13 +2962,13 @@ export function FreeFireArena({
           ) : null}
         </div>
 
-        {/* CONTEXTUAL ACTION PROMPTS: Montar/Bajar Caballo (E) & Abrir/Cerrar Puerta (F) */}
-        {!hudEditMode && (isMounted || nearbyHorseId !== null || nearbyDoorState !== null) ? (
+        {/* CONTEXTUAL ACTION PROMPTS: Montar/Bajar Caballo o Carruaje (E) & Abrir/Cerrar Puerta (F) */}
+        {!hudEditMode && (isMounted || isDrivingCarriage || nearbyHorseId !== null || nearbyCarriageId !== null || nearbyDoorState !== null) ? (
           <div
             onPointerDown={(e) => e.stopPropagation()}
             className="absolute bottom-24 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2.5"
           >
-            {isMounted || nearbyHorseId !== null ? (
+            {isDrivingCarriage || isMounted || nearbyHorseId !== null || nearbyCarriageId !== null ? (
               <button
                 type="button"
                 onPointerDown={(e) => {
@@ -2895,7 +2977,15 @@ export function FreeFireArena({
                 }}
                 className="h-11 px-4 rounded-xl bg-[#7C2D12]/95 hover:bg-[#9A3412] border-2 border-[#FDBA74] text-white text-xs font-bold flex items-center gap-2 shadow-xl whitespace-nowrap"
               >
-                <span>{isMounted ? 'Bajar del caballo (E)' : 'Montar caballo (E)'}</span>
+                <span>
+                  {isDrivingCarriage
+                    ? 'Bajar del carruaje (E)'
+                    : isMounted
+                      ? 'Bajar del caballo (E)'
+                      : nearbyHorseId !== null
+                        ? 'Montar caballo (E)'
+                        : 'Montar carruaje (E)'}
+                </span>
               </button>
             ) : null}
             {nearbyDoorState !== null ? (

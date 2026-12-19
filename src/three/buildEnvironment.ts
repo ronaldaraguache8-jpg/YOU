@@ -106,6 +106,7 @@ export const WORLD_BOUND = 135;
 export function getOpenWorldZone(x: number, z: number): string {
   if (z < -62) return 'Camino del Norte';
   if (z < -28) return 'Puente del Lago';
+  if (x >= 48 && x <= 74 && z >= -32 && z <= 68) return 'Río de Pesca';
   if (x < -30) return 'Villa del Oeste';
   if (x > 30 && z < 26) return 'Bosque de Bambú';
   if (z > 36) return 'Ruinas Antiguas';
@@ -644,23 +645,81 @@ export function buildArenaEnvironment(
   });
 
   // === ZONE 3: PUENTE DEL LAGO (North Reflective Pond + Crimson Bridge + Grand Pagoda) ===
-  const water = new THREE.Mesh(
-    new THREE.PlaneGeometry(118, 26),
-    new THREE.MeshStandardMaterial({
-      color: 0x16222c,
-      roughness: 0.08,
-      metalness: 0.82,
-      transparent: true,
-      opacity: 0.9,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-    })
-  );
+  const waterMat = new THREE.MeshStandardMaterial({
+    color: 0x162934,
+    roughness: 0.08,
+    metalness: 0.84,
+    transparent: true,
+    opacity: 0.9,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(128, 26), waterMat);
   water.rotation.x = -Math.PI / 2;
-  water.position.set(0, 0.04, -46);
+  water.position.set(2, 0.04, -46);
   scene.add(water);
 
-  // Bridge deck & crimson railings spanning across the lake
+  // Scenic Flowing River branching south from the eastern end of the lake (x=58, width=13m)
+  const river = new THREE.Mesh(new THREE.PlaneGeometry(13, 120), waterMat);
+  river.rotation.x = -Math.PI / 2;
+  river.position.set(58, 0.042, 12);
+  scene.add(river);
+
+  // Rocky sandy riverbanks lining both sides of the river
+  const bankMat = new THREE.MeshStandardMaterial({ color: 0x5c4f3d, roughness: 0.95 });
+  const bankW = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 118), bankMat);
+  bankW.rotation.x = -Math.PI / 2;
+  bankW.position.set(50.8, 0.025, 13);
+  const bankE = bankW.clone();
+  bankE.position.x = 65.2;
+  scene.add(bankW, bankE);
+
+  // Wooden footbridge crossing the river to the bamboo forest (z = 2 matching crossPath!)
+  const riverBridge = new THREE.Mesh(new THREE.BoxGeometry(16, 0.4, 4.8), darkWoodMat);
+  riverBridge.position.set(58, 0.22, 2);
+  riverBridge.receiveShadow = true;
+  const rBridgeRailN = new THREE.Mesh(new THREE.BoxGeometry(16, 0.95, 0.24), toriiWoodMat);
+  rBridgeRailN.position.set(58, 0.8, -0.2);
+  const rBridgeRailS = rBridgeRailN.clone();
+  rBridgeRailS.position.z = 4.2;
+  scene.add(riverBridge, rBridgeRailN, rBridgeRailS);
+
+  // 2 Wooden Fishing Docks jutting over the river (matching fishermen in worldLife.ts!)
+  const buildDock = (dockZ: number) => {
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.28, 3.2), darkWoodMat);
+    deck.position.set(54.2, 0.26, dockZ);
+    deck.receiveShadow = true;
+    scene.add(deck);
+    for (const [px, pz] of [[52.2, dockZ - 1.3], [52.2, dockZ + 1.3], [57.2, dockZ - 1.3], [57.2, dockZ + 1.3]]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.3, 8), darkWoodMat);
+      post.position.set(px, 0.48, pz);
+      scene.add(post);
+    }
+  };
+  buildDock(16);
+  buildDock(36);
+
+  // Expanding water ripple rings right where the 3 fishermen's lines dip into the river
+  const rippleMat = new THREE.MeshBasicMaterial({
+    color: 0xaad4e6,
+    transparent: true,
+    opacity: 0.45,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const riverRipples: { mesh: THREE.Mesh; phase: number }[] = [
+    { x: 60.2, z: 16 },
+    { x: 60.2, z: 36 },
+    { x: 56.2, z: 26 },
+  ].map((pt, i) => {
+    const m = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.28, 18), rippleMat.clone());
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(pt.x, 0.055, pt.z);
+    scene.add(m);
+    return { mesh: m, phase: i * 0.35 };
+  });
+
+  // Bridge deck & crimson railings spanning across the northern lake
   const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.45, 28), darkWoodMat);
   bridgeDeck.position.set(0, 0.25, -46);
   bridgeDeck.receiveShadow = true;
@@ -674,7 +733,7 @@ export function buildArenaEnvironment(
   buildJapaneseShrine(scene, 0, -74, 0, darkWoodMat, roofMat, shojiPaperMat, isSoftwareGl);
   addLocalCollider(colliders, 0, -74, 0, 0, 0, 5.2, 4.1);
 
-  // === ZONE 4: BOSQUE DE BAMBÚ (Expanded East Bamboo Grove — InstancedMesh for silky FPS) ===
+  // === ZONE 4: BOSQUE DE BAMBÚ (East of the river — InstancedMesh for silky FPS) ===
   const bambooCount = 320;
   const bambooGeo = new THREE.CylinderGeometry(0.14, 0.2, 13.5, 6);
   const bambooMat = new THREE.MeshStandardMaterial({
@@ -685,7 +744,7 @@ export function buildArenaEnvironment(
   const bambooMesh = new THREE.InstancedMesh(bambooGeo, bambooMat, bambooCount);
   const dummy = new THREE.Object3D();
   for (let i = 0; i < bambooCount; i++) {
-    const bx = 42 + Math.random() * 78;
+    const bx = 68 + Math.random() * 54;
     const bz = -58 + Math.random() * 124;
     const scaleY = 0.75 + Math.random() * 0.6;
     dummy.position.set(bx, 6.2 * scaleY, bz);
@@ -885,6 +944,12 @@ export function buildArenaEnvironment(
         d.doorMesh.position.x = d.slideProgress * d.slideDist * d.slideDir;
       }
     }
+    for (const rr of riverRipples) {
+      rr.phase = (rr.phase + dt * 0.65) % 1;
+      const scale = 0.8 + rr.phase * 4.2;
+      rr.mesh.scale.setScalar(scale);
+      (rr.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - rr.phase) * 0.45;
+    }
   };
 
   // Smooth OBB circle-vs-wall collision solver (keeps player, enemies & villagers out of walls and closed doors!)
@@ -942,6 +1007,9 @@ export function buildArenaEnvironment(
     futonMat.dispose();
     cushionMat.dispose();
     scrollMat.dispose();
+    waterMat.dispose();
+    bankMat.dispose();
+    rippleMat.dispose();
   };
 
   return {

@@ -53,7 +53,7 @@ function createDrapedClothGeometry(
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
-    const v = 0.5 - y / height; // 0 top -> 1 bottom
+    const v = Math.max(0, Math.min(1, 0.5 - y / height)); // 0 top -> 1 bottom
     const u = x / (width * 0.5); // -1 left -> +1 right
     const flare = 1 + v * flareBottom;
     const pleat = Math.sin(u * Math.PI * 2.5) * foldAmp * (0.35 + v * 0.85);
