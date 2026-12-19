@@ -1,0 +1,6 @@
+{
+  "name": "Oveja Negra · Free Fire",
+  "description": "Configurador de sensibilidad y campo de tiro interactivo para Free Fire con estética de oveja negra en rojo y negro.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
