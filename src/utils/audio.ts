@@ -350,4 +350,318 @@ export function playHoofStep(muted = false) {
   osc.stop(now + 0.06);
 }
 
+/** Realistic metallic katana unsheathing ("shing!") from a wooden saya scabbard */
+export function playKatanaDraw(muted = false) {
+  if (muted) return;
+  const ctx = getCtx();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+
+  const noise = ctx.createBufferSource();
+  noise.buffer = getNoiseBuffer(ctx);
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.setValueAtTime(1600, now);
+  bp.frequency.exponentialRampToValueAtTime(6200, now + 0.24);
+  bp.Q.value = 3.2;
+  const ng = ctx.createGain();
+  ng.gain.setValueAtTime(0.01, now);
+  ng.gain.linearRampToValueAtTime(0.11, now + 0.09);
+  ng.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+  noise.connect(bp);
+  bp.connect(ng);
+  ng.connect(ctx.destination);
+  noise.start(now);
+  noise.stop(now + 0.29);
+
+  // Shimmering steel harmonic ring
+  const osc = ctx.createOscillator();
+  const og = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(2480, now + 0.02);
+  osc.frequency.exponentialRampToValueAtTime(4120, now + 0.25);
+  og.gain.setValueAtTime(0.001, now);
+  og.gain.linearRampToValueAtTime(0.048, now + 0.07);
+  og.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+  osc.connect(og);
+  og.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.36);
+}
+
+/** Sharp steel blade-on-blade parry / clash ring during realistic katana duels */
+export function playSwordClash(muted = false) {
+  if (muted) return;
+  const ctx = getCtx();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+
+  const freqs = [1940, 2860, 4210];
+  freqs.forEach((f, idx) => {
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = idx === 0 ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(f * (0.96 + Math.random() * 0.08), now);
+    osc.frequency.exponentialRampToValueAtTime(f * 0.92, now + 0.28);
+    g.gain.setValueAtTime(idx === 0 ? 0.1 : 0.055, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.26 + idx * 0.05);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.34);
+  });
+
+  const spark = ctx.createBufferSource();
+  spark.buffer = getNoiseBuffer(ctx);
+  const hp = ctx.createBiquadFilter();
+  hp.type = 'highpass';
+  hp.frequency.value = 3200;
+  const sg = ctx.createGain();
+  sg.gain.setValueAtTime(0.11, now);
+  sg.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+  spark.connect(hp);
+  hp.connect(sg);
+  sg.connect(ctx.destination);
+  spark.start(now);
+  spark.stop(now + 0.09);
+}
+
+/** Heavy resonant iron-on-iron katana clash (louder anvil ring for sustained duels) */
+export function playIronClashHeavy(muted = false) {
+  if (muted) return;
+  const ctx = getCtx();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+
+  const freqs = [880, 1480, 2360, 3580, 4820];
+  freqs.forEach((f, idx) => {
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = idx < 2 ? 'square' : 'sine';
+    osc.frequency.setValueAtTime(f * (0.95 + Math.random() * 0.1), now);
+    osc.frequency.exponentialRampToValueAtTime(f * 0.89, now + 0.42);
+    g.gain.setValueAtTime(idx === 0 ? 0.08 : idx === 1 ? 0.075 : 0.048, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.32 + idx * 0.06);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.48);
+  });
+
+  const crunch = ctx.createBufferSource();
+  crunch.buffer = getNoiseBuffer(ctx);
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.setValueAtTime(2800, now);
+  bp.Q.value = 1.6;
+  const cg = ctx.createGain();
+  cg.gain.setValueAtTime(0.18, now);
+  cg.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+  crunch.connect(bp);
+  bp.connect(cg);
+  cg.connect(ctx.destination);
+  crunch.start(now);
+  crunch.stop(now + 0.12);
+}
+
+/** Katana flying out of hand & clattering onto stone after sustained clashes */
+export function playKatanaDisarm(muted = false) {
+  if (muted) return;
+  const ctx = getCtx();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+
+  const bounces = [0, 0.24, 0.42];
+  bounces.forEach((offset, i) => {
+    const t = now + offset;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    const base = 1850 - i * 260;
+    osc.frequency.setValueAtTime(base, t);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.65, t + 0.18);
+    g.gain.setValueAtTime(0.12 / (i + 1), t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.24);
+  });
+}
+
+/** Realistic meaty punch / fist impact thud for unarmed Samurai & player combat */
+export function playPunchHit(muted = false, heavy = false) {
+  if (muted) return;
+  const ctx = getCtx();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+
+  const osc = ctx.createOscillator();
+  const g = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(heavy ? 155 : 195, now);
+  osc.frequency.exponentialRampToValueAtTime(42, now + (heavy ? 0.14 : 0.095));
+  g.gain.setValueAtTime(heavy ? 0.28 : 0.19, now);
+  g.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.16 : 0.11));
+  osc.connect(g);
+  g.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.18);
+
+  const slap = ctx.createBufferSource();
+  slap.buffer = getNoiseBuffer(ctx);
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = heavy ? 1200 : 1600;
+  const sg = ctx.createGain();
+  sg.gain.setValueAtTime(heavy ? 0.14 : 0.09, now);
+  sg.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+  slap.connect(lp);
+  lp.connect(sg);
+  sg.connect(ctx.destination);
+  slap.start(now);
+  slap.stop(now + 0.08);
+}
+
+/** Crisp steel pickup chime when acquiring a fresh katana at the Katana Shop */
+export function playShopPickup(muted = false) {
+  if (muted) return;
+  const ctx = getCtx();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  [1046.5, 1318.5, 2093].forEach((freq, i) => {
+    const t = now + i * 0.06;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(0.07, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.3);
+  });
+}
+
+/** Razor-fast Samurai sprint dash wind burst */
+export function playDashWhoosh(muted = false) {
+  if (muted) return;
+  const ctx = getCtx();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  const src = ctx.createBufferSource();
+  src.buffer = getNoiseBuffer(ctx);
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.setValueAtTime(420, now);
+  bp.frequency.exponentialRampToValueAtTime(3400, now + 0.14);
+  bp.frequency.exponentialRampToValueAtTime(680, now + 0.32);
+  bp.Q.value = 1.4;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.01, now);
+  g.gain.linearRampToValueAtTime(0.24, now + 0.06);
+  g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+  src.connect(bp);
+  bp.connect(g);
+  g.connect(ctx.destination);
+  src.start(now);
+  src.stop(now + 0.36);
+}
+
+/** Massive earth-shattering ground explosion when the fast Samurai slam hits the floor */
+export function playGroundExplosion(muted = false) {
+  if (muted) return;
+  const ctx = getCtx();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+
+  const boom = ctx.createOscillator();
+  const bg = ctx.createGain();
+  boom.type = 'sine';
+  boom.frequency.setValueAtTime(145, now);
+  boom.frequency.exponentialRampToValueAtTime(28, now + 0.55);
+  bg.gain.setValueAtTime(0.36, now);
+  bg.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+  boom.connect(bg);
+  bg.connect(ctx.destination);
+  boom.start(now);
+  boom.stop(now + 0.6);
+
+  const crack = ctx.createBufferSource();
+  crack.buffer = getNoiseBuffer(ctx);
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(2800, now);
+  lp.frequency.exponentialRampToValueAtTime(260, now + 0.52);
+  const cg = ctx.createGain();
+  cg.gain.setValueAtTime(0.3, now);
+  cg.gain.exponentialRampToValueAtTime(0.001, now + 0.54);
+  crack.connect(lp);
+  lp.connect(cg);
+  cg.connect(ctx.destination);
+  crack.start(now);
+  crack.stop(now + 0.56);
+}
+
+/** Distinct elemental audio signature for Fuego, Lava, Agua, Tornado, and Oro powers */
+export function playElementalPower(
+  muted = false,
+  element: 'fuego' | 'lava' | 'agua' | 'tornado' | 'oro'
+) {
+  if (muted) return;
+  const ctx = getCtx();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+
+  if (element === 'fuego' || element === 'lava') {
+    playGroundExplosion(muted);
+    return;
+  }
+
+  const src = ctx.createBufferSource();
+  src.buffer = getNoiseBuffer(ctx);
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'bandpass';
+  if (element === 'agua') {
+    filter.frequency.setValueAtTime(600, now);
+    filter.frequency.exponentialRampToValueAtTime(1900, now + 0.25);
+    filter.frequency.exponentialRampToValueAtTime(420, now + 0.6);
+    filter.Q.value = 1.6;
+  } else if (element === 'tornado') {
+    filter.frequency.setValueAtTime(320, now);
+    filter.frequency.exponentialRampToValueAtTime(2200, now + 0.45);
+    filter.frequency.exponentialRampToValueAtTime(520, now + 0.78);
+    filter.Q.value = 3.2;
+  } else {
+    filter.frequency.setValueAtTime(1400, now);
+    filter.frequency.exponentialRampToValueAtTime(3600, now + 0.35);
+    filter.Q.value = 2.0;
+  }
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.01, now);
+  g.gain.linearRampToValueAtTime(0.24, now + 0.12);
+  g.gain.exponentialRampToValueAtTime(0.001, now + 0.78);
+  src.connect(filter);
+  filter.connect(g);
+  g.connect(ctx.destination);
+  src.start(now);
+  src.stop(now + 0.8);
+
+  if (element === 'oro') {
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const og = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + i * 0.05);
+      og.gain.setValueAtTime(0.08, now + i * 0.05);
+      og.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+      osc.connect(og);
+      og.connect(ctx.destination);
+      osc.start(now + i * 0.05);
+      osc.stop(now + 0.68);
+    });
+  }
+}
+
 

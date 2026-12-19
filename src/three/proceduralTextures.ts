@@ -30,91 +30,129 @@ export function createGroundTextures(maxAnisotropy: number): GroundTextureSet {
   roughCanvas.height = size;
   const rCtx = roughCanvas.getContext('2d')!;
 
-  // Rich volcanic slate / weathered stone asphalt base (realistic mid-dark tone so sunlight sculpts it)
-  ctx.fillStyle = '#2d2829';
+  // Realistic feudal Japanese packed-earth & mineral soil base
+  ctx.fillStyle = '#5a4330';
   ctx.fillRect(0, 0, size, size);
 
-  bCtx.fillStyle = '#808080';
+  bCtx.fillStyle = '#787878';
   bCtx.fillRect(0, 0, size, size);
 
-  // Mostly matte stone roughness (high brightness = rough)
-  rCtx.fillStyle = '#dedede';
+  // Naturally matte packed earth roughness (bright = matte dry soil)
+  rCtx.fillStyle = '#e6e6e6';
   rCtx.fillRect(0, 0, size, size);
 
-  // Layered soil / ash patches
-  for (let i = 0; i < 60; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const rad = 22 + Math.random() * 68;
-    const warm = Math.random() > 0.4;
-    const grad = ctx.createRadialGradient(x, y, 2, x, y, rad);
-    grad.addColorStop(0, warm ? 'rgba(66, 56, 52, 0.32)' : 'rgba(30, 26, 28, 0.38)');
-    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = grad;
+  // Layered warm clay, ochre, damp loam & dark humus soil patches (seamless wrap hints)
+  for (let i = 0; i < 95; i++) {
+    const x = hash2(i * 1.37, 2.91) * size;
+    const y = hash2(4.19, i * 2.13) * size;
+    const rad = 18 + hash2(i, i * 0.7) * 66;
+    const tone = hash2(i * 3.1, 7.7);
+    const color =
+      tone < 0.3
+        ? 'rgba(116, 86, 56, 0.34)' // sunlit sandy clay
+        : tone < 0.62
+          ? 'rgba(66, 47, 32, 0.4)' // damp rich soil
+          : tone < 0.85
+            ? 'rgba(92, 68, 46, 0.32)' // packed dirt
+            : 'rgba(68, 76, 42, 0.22)'; // subtle dry moss/earth patch
+
+    for (const ox of [-size, 0, size]) {
+      for (const oy of [-size, 0, size]) {
+        const px = x + ox;
+        const py = y + oy;
+        if (px + rad < 0 || px - rad > size || py + rad < 0 || py - rad > size) continue;
+        const grad = ctx.createRadialGradient(px, py, 2, px, py, rad);
+        grad.addColorStop(0, color);
+        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(px, py, rad, 0, Math.PI * 2);
+        ctx.fill();
+
+        const bGrad = bCtx.createRadialGradient(px, py, 2, px, py, rad);
+        bGrad.addColorStop(0, tone < 0.3 ? 'rgba(195,195,195,0.28)' : 'rgba(62,62,62,0.28)');
+        bGrad.addColorStop(1, 'rgba(128,128,128,0)');
+        bCtx.fillStyle = bGrad;
+        bCtx.beginPath();
+        bCtx.arc(px, py, rad, 0, Math.PI * 2);
+        bCtx.fill();
+      }
+    }
+  }
+
+  // Fine soil clods, grit & sand mineral grain for crisp ground realism up close
+  for (let i = 0; i < 18000; i++) {
+    const x = hash2(i * 0.73, 1.91) * size;
+    const y = hash2(3.17, i * 0.89) * size;
+    const n = hash2(x * 0.5, y * 0.5);
+    const sz = n > 0.92 ? 2.6 + n * 1.6 : 0.7 + n * 1.6;
+    const r = Math.floor(68 + n * 62);
+    const g = Math.floor(50 + n * 46);
+    const b = Math.floor(34 + n * 31);
+    ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${0.38 + n * 0.34})`;
+    ctx.fillRect(x, y, sz, sz);
+
+    const bVal = Math.floor(70 + n * 165);
+    bCtx.fillStyle = `rgba(${bVal}, ${bVal}, ${bVal}, 0.52)`;
+    bCtx.fillRect(x, y, sz, sz);
+  }
+
+  // Distinct scattered pebbles & small field stones with subtle shadows
+  for (let i = 0; i < 420; i++) {
+    const x = hash2(i * 5.1, 8.3) * size;
+    const y = hash2(2.7, i * 6.4) * size;
+    const rx = 1.6 + hash2(i, 12.1) * 3.4;
+    const ry = rx * (0.62 + hash2(i, 19.3) * 0.42);
+    const rot = hash2(i, 23.7) * Math.PI;
+    const s = Math.floor(92 + hash2(i, 31.2) * 78);
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.fillStyle = 'rgba(28, 19, 13, 0.48)';
     ctx.beginPath();
-    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    ctx.ellipse(0.9, 1.0, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.fillStyle = `rgb(${s + 8}, ${s + 1}, ${s - 6})`;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
 
-    const bGrad = bCtx.createRadialGradient(x, y, 2, x, y, rad);
-    bGrad.addColorStop(0, warm ? 'rgba(180, 180, 180, 0.25)' : 'rgba(70, 70, 70, 0.25)');
-    bGrad.addColorStop(1, 'rgba(128, 128, 128, 0)');
-    bCtx.fillStyle = bGrad;
+    bCtx.save();
+    bCtx.translate(x, y);
+    bCtx.rotate(rot);
+    bCtx.fillStyle = `rgb(${Math.min(255, s + 65)}, ${Math.min(255, s + 65)}, ${Math.min(255, s + 65)})`;
     bCtx.beginPath();
-    bCtx.arc(x, y, rad, 0, Math.PI * 2);
+    bCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
     bCtx.fill();
+    bCtx.restore();
+
+    rCtx.save();
+    rCtx.translate(x, y);
+    rCtx.rotate(rot);
+    rCtx.fillStyle = 'rgba(135, 135, 135, 0.72)';
+    rCtx.beginPath();
+    rCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    rCtx.fill();
+    rCtx.restore();
   }
 
-  // Fine mineral grain & gravel pebbles for crisp close-up realism
-  for (let i = 0; i < 12000; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const r = Math.random() * 2.2 + 0.4;
-    const n = hash2(x, y);
-    const shade = Math.floor(32 + n * 48);
-    ctx.fillStyle = `rgba(${shade + 8}, ${shade + 2}, ${shade}, 0.55)`;
-    ctx.fillRect(x, y, r, r);
-
-    const bVal = Math.floor(85 + n * 130);
-    bCtx.fillStyle = `rgba(${bVal}, ${bVal}, ${bVal}, 0.45)`;
-    bCtx.fillRect(x, y, r, r);
-  }
-
-  // Stone slab seams & subtle organic cracks
-  ctx.strokeStyle = 'rgba(12, 10, 11, 0.65)';
-  bCtx.strokeStyle = 'rgba(15, 15, 15, 0.85)';
-  ctx.lineWidth = 1.6;
-  bCtx.lineWidth = 2.4;
-  for (let g = 0; g <= size; g += 128) {
-    ctx.beginPath();
-    ctx.moveTo(g, 0);
-    ctx.lineTo(g, size);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, g);
-    ctx.lineTo(size, g);
-    ctx.stroke();
-
-    bCtx.beginPath();
-    bCtx.moveTo(g, 0);
-    bCtx.lineTo(g, size);
-    bCtx.stroke();
-    bCtx.beginPath();
-    bCtx.moveTo(0, g);
-    bCtx.lineTo(size, g);
-    bCtx.stroke();
-  }
-
-  // Organic fracture veins
-  for (let i = 0; i < 26; i++) {
-    let x = Math.random() * size;
-    let y = Math.random() * size;
+  // Organic sun-baked dirt cracks & subtle hoof/cart compaction creases
+  ctx.lineWidth = 1.25;
+  bCtx.lineWidth = 2.0;
+  for (let i = 0; i < 38; i++) {
+    let x = hash2(i * 9.3, 4.1) * size;
+    let y = hash2(1.4, i * 8.7) * size;
+    ctx.strokeStyle = 'rgba(34, 23, 15, 0.42)';
+    bCtx.strokeStyle = 'rgba(22, 22, 22, 0.78)';
     ctx.beginPath();
     bCtx.beginPath();
     ctx.moveTo(x, y);
     bCtx.moveTo(x, y);
-    for (let s = 0; s < 6; s++) {
-      x += (Math.random() - 0.5) * 80;
-      y += (Math.random() - 0.5) * 80;
+    for (let s = 0; s < 5; s++) {
+      x += (hash2(i * 3 + s, 11.7) - 0.5) * 44;
+      y += (hash2(7.3, i * 5 + s) - 0.5) * 44;
       ctx.lineTo(x, y);
       bCtx.lineTo(x, y);
     }
@@ -122,17 +160,31 @@ export function createGroundTextures(maxAnisotropy: number): GroundTextureSet {
     bCtx.stroke();
   }
 
-  // Subtle damp rain puddles (dark glossy patches reflecting golden-crimson sky!)
-  for (let i = 0; i < 7; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const rx = 28 + Math.random() * 52;
-    const ry = 20 + Math.random() * 38;
+  // Fine dried grass blades & organic straw flecks baked into soil
+  for (let i = 0; i < 240; i++) {
+    const x = hash2(i * 2.3, 17.1) * size;
+    const y = hash2(14.6, i * 3.7) * size;
+    const ang = hash2(i, 41.2) * Math.PI * 2;
+    const len = 3 + hash2(i, 52.8) * 7;
+    ctx.strokeStyle = i % 3 === 0 ? 'rgba(132, 112, 62, 0.45)' : 'rgba(72, 82, 42, 0.42)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+    ctx.stroke();
+  }
+
+  // Subtle damp muddy footprints / dark wet soil patches reflecting sunlight
+  for (let i = 0; i < 6; i++) {
+    const x = hash2(i * 7.7, 91.3) * size;
+    const y = hash2(63.1, i * 4.9) * size;
+    const rx = 24 + hash2(i, 71.1) * 44;
+    const ry = 18 + hash2(i, 82.4) * 32;
 
     const pGrad = rCtx.createRadialGradient(x, y, 4, x, y, rx);
-    pGrad.addColorStop(0, 'rgba(22, 22, 22, 0.92)'); // very glossy center
-    pGrad.addColorStop(0.65, 'rgba(65, 65, 65, 0.72)');
-    pGrad.addColorStop(1, 'rgba(220, 220, 220, 0)');
+    pGrad.addColorStop(0, 'rgba(38, 38, 38, 0.85)');
+    pGrad.addColorStop(0.65, 'rgba(105, 105, 105, 0.65)');
+    pGrad.addColorStop(1, 'rgba(230, 230, 230, 0)');
     rCtx.save();
     rCtx.translate(x, y);
     rCtx.scale(1, ry / rx);
@@ -144,8 +196,8 @@ export function createGroundTextures(maxAnisotropy: number): GroundTextureSet {
     rCtx.restore();
 
     const aGrad = ctx.createRadialGradient(x, y, 4, x, y, rx);
-    aGrad.addColorStop(0, 'rgba(20, 18, 22, 0.48)');
-    aGrad.addColorStop(1, 'rgba(20, 18, 22, 0)');
+    aGrad.addColorStop(0, 'rgba(38, 26, 18, 0.5)');
+    aGrad.addColorStop(1, 'rgba(38, 26, 18, 0)');
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(1, ry / rx);
@@ -155,31 +207,6 @@ export function createGroundTextures(maxAnisotropy: number): GroundTextureSet {
     ctx.arc(x, y, rx, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
-
-    // Flat water surface in bump map
-    bCtx.save();
-    bCtx.translate(x, y);
-    bCtx.scale(1, ry / rx);
-    bCtx.translate(-x, -y);
-    bCtx.fillStyle = 'rgba(128, 128, 128, 0.85)';
-    bCtx.beginPath();
-    bCtx.arc(x, y, rx * 0.75, 0, Math.PI * 2);
-    bCtx.fill();
-    bCtx.restore();
-  }
-
-  // Scattered crimson battle scuffs / dust
-  for (let i = 0; i < 16; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const rad = 8 + Math.random() * 24;
-    const grad = ctx.createRadialGradient(x, y, 0, x, y, rad);
-    grad.addColorStop(0, 'rgba(120, 22, 26, 0.24)');
-    grad.addColorStop(1, 'rgba(120, 22, 26, 0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(x, y, rad, 0, Math.PI * 2);
-    ctx.fill();
   }
 
   const configure = (canvas: HTMLCanvasElement, isColor: boolean) => {

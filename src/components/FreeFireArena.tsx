@@ -6,10 +6,12 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronUp,
+  Coins,
   Crosshair,
   DoorOpen,
   ExternalLink,
   Flame,
+  Hand,
   Maximize2,
   Minimize2,
   RefreshCw,
@@ -18,11 +20,14 @@ import {
   Settings,
   SlidersHorizontal,
   Smartphone,
+  Store,
   Swords,
   Target,
   User,
   Copy,
   Check,
+  X,
+  Zap,
 } from 'lucide-react';
 import { CharacterProfile, ScopeType, SensitivityConfig, WeaponId } from '../types';
 import { formatConfigForClipboard } from '../data/presets';
@@ -51,10 +56,37 @@ import {
   EnemyTarget3D,
   getOpenWorldZone,
   InteractiveDoor,
+  KATANA_SHOP_POS,
   WORLD_BOUND,
 } from '../three/buildEnvironment';
 import { createWorldLifeSystem, WorldLifeSystem } from '../three/worldLife';
-import { playKatanaCut, playPlayerHit, playSamuraiPain, playSamuraiSwing, playShot, playTap } from '../utils/audio';
+import {
+  playDashWhoosh,
+  playElementalPower,
+  playGroundExplosion,
+  playIronClashHeavy,
+  playKatanaCut,
+  playKatanaDisarm,
+  playKatanaDraw,
+  playPlayerHit,
+  playPunchHit,
+  playSamuraiPain,
+  playSamuraiSwing,
+  playShopPickup,
+  playShot,
+  playSwordClash,
+  playTap,
+} from '../utils/audio';
+import {
+  ELEMENTAL_POWERS,
+  ElementalPowerId,
+  formatRyo,
+  getElementalPower,
+  getSamuraiWeapon,
+  SAMURAI_WEAPONS,
+  SamuraiWeaponItem,
+  SamuraiWeaponKind,
+} from '../data/samuraiShop';
 
 type Posture = 'stand' | 'crouch' | 'prone';
 
@@ -140,7 +172,29 @@ export function FreeFireArena({
   const nearbyHorseIdRef = useRef<number | null>(null);
   const mountedCarriageIdRef = useRef<number | null>(null);
   const nearbyCarriageIdRef = useRef<number | null>(null);
+  const mountedBoatIdRef = useRef<number | null>(null);
+  const nearbyBoatIdRef = useRef<number | null>(null);
   const nearbyDoorRef = useRef<InteractiveDoor | null>(null);
+  const nearbyDuelTargetRef = useRef<{ kind: 'samurai' | 'villager'; id: number } | null>(null);
+  const nearbyShopRef = useRef<boolean>(false);
+  const playerDrawTimerRef = useRef<number>(0);
+  const playerHasKatanaRef = useRef<boolean>(true);
+  const playerWeaponModeRef = useRef<'katana' | 'fists'>('katana');
+  const playerKatanaClashesRef = useRef<number>(0);
+  const duelBannerTimerRef = useRef<number | null>(null);
+  const spawnDroppedBladeRef = useRef<((x: number, y: number, z: number, dirX: number, dirZ: number) => void) | null>(null);
+  const spawnClashSparksRef = useRef<((x: number, y: number, z: number) => void) | null>(null);
+  const spawnExplosionWaveRef = useRef<((x: number, z: number, color: number, radius: number, isTornado?: boolean) => void) | null>(null);
+  const equippedWeaponRef = useRef<SamuraiWeaponItem>(getSamuraiWeapon('katana'));
+  const equippedPowerRef = useRef<ElementalPowerId | null>(null);
+  const dashTimerRef = useRef<number>(0);
+  const dashDidExplodeRef = useRef<boolean>(false);
+  const dashCooldownRef = useRef<number>(0);
+  const powerCooldownRef = useRef<number>(0);
+  const incomingChallengeRef = useRef<{ kind: 'samurai' | 'villager'; id: number; label: string } | null>(null);
+  const challengeCooldownRef = useRef<number>(6.0);
+  const duelSpectateActiveRef = useRef<boolean>(false);
+  const shopOpenRef = useRef<boolean>(false);
   const combatAlertRef = useRef({ x: 0, z: 0, timer: 0 });
   const enemiesRef = useRef<EnemyTarget3D[]>([]);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -240,7 +294,25 @@ export function FreeFireArena({
   const [nearbyHorseId, setNearbyHorseId] = useState<number | null>(null);
   const [isDrivingCarriage, setIsDrivingCarriage] = useState(false);
   const [nearbyCarriageId, setNearbyCarriageId] = useState<number | null>(null);
+  const [isSailingBoat, setIsSailingBoat] = useState(false);
+  const [nearbyBoatId, setNearbyBoatId] = useState<number | null>(null);
   const [nearbyDoorState, setNearbyDoorState] = useState<{ id: number; open: boolean } | null>(null);
+  const [nearbyDuelLabel, setNearbyDuelLabel] = useState<string | null>(null);
+  const [nearbyShop, setNearbyShop] = useState<boolean>(false);
+  const [duelBanner, setDuelBanner] = useState<string | null>(null);
+  const [incomingChallenge, setIncomingChallenge] = useState<{ kind: 'samurai' | 'villager'; id: number; label: string } | null>(null);
+  const [playerHasKatana, setPlayerHasKatana] = useState<boolean>(true);
+  const [playerWeaponMode, setPlayerWeaponMode] = useState<'katana' | 'fists'>('katana');
+  const [playerKatanaClashes, setPlayerKatanaClashes] = useState<number>(0);
+  const [equippedWeapon, setEquippedWeapon] = useState<SamuraiWeaponItem>(() => getSamuraiWeapon('katana'));
+  const [equippedPower, setEquippedPower] = useState<ElementalPowerId | null>(null);
+  const [shopOpen, setShopOpen] = useState<boolean>(false);
+  shopOpenRef.current = shopOpen;
+  const [shopTab, setShopTab] = useState<'armas' | 'poderes'>('armas');
+  const [selectedShopWeaponId, setSelectedShopWeaponId] = useState<SamuraiWeaponKind>('katana_oro');
+  const [selectedShopPowerId, setSelectedShopPowerId] = useState<ElementalPowerId>('fuego');
+  const [dashReady, setDashReady] = useState<boolean>(true);
+  const [powerReady, setPowerReady] = useState<boolean>(true);
   const [selectedHudId, setSelectedHudId] = useState<HudControlId>('fire');
   const hudDragRef = useRef<{ id: HudControlId; pointerId: number } | null>(null);
 
@@ -400,6 +472,23 @@ export function FreeFireArena({
     const st = playerStateRef.current;
     const rig = rigRef.current;
 
+    if (mountedBoatIdRef.current !== null) {
+      const id = mountedBoatIdRef.current;
+      wl.dismountBoat(id, st.x, st.z, st.yaw);
+      st.x = Math.max(-WORLD_BOUND + 1, Math.min(WORLD_BOUND - 1, st.x - Math.cos(st.yaw) * 1.9));
+      st.z = Math.max(-WORLD_BOUND + 1, Math.min(WORLD_BOUND - 1, st.z + Math.sin(st.yaw) * 1.9));
+      mountedBoatIdRef.current = null;
+      if (rig) {
+        rig.leftLegPivot.rotation.set(0, 0, 0);
+        rig.rightLegPivot.rotation.set(0, 0, 0);
+        rig.leftKneePivot.rotation.x = 0;
+        rig.rightKneePivot.rotation.x = 0;
+      }
+      setIsSailingBoat(false);
+      playTap(mutedRef.current);
+      return;
+    }
+
     if (mountedCarriageIdRef.current !== null) {
       const id = mountedCarriageIdRef.current;
       wl.dismountCarriage(id, st.x, st.z, st.yaw);
@@ -428,6 +517,17 @@ export function FreeFireArena({
         rig.rightKneePivot.rotation.x = 0;
       }
       setIsMounted(false);
+      playTap(mutedRef.current);
+      return;
+    }
+
+    const targetBoatId = nearbyBoatIdRef.current;
+    if (targetBoatId !== null && wl.mountBoat(targetBoatId)) {
+      mountedBoatIdRef.current = targetBoatId;
+      st.yaw = st.camYaw;
+      st.posture = 'stand';
+      setPosture('stand');
+      setIsSailingBoat(true);
       playTap(mutedRef.current);
       return;
     }
@@ -461,6 +561,216 @@ export function FreeFireArena({
     setNearbyDoorState({ id: d.id, open: d.open });
     playTap(mutedRef.current);
   }, []);
+
+  const showDuelBanner = useCallback((msg: string, ms = 3200) => {
+    setDuelBanner(msg);
+    if (duelBannerTimerRef.current) window.clearTimeout(duelBannerTimerRef.current);
+    duelBannerTimerRef.current = window.setTimeout(() => {
+      setDuelBanner(null);
+      duelBannerTimerRef.current = null;
+    }, ms);
+  }, []);
+
+  const togglePlayerWeaponMode = useCallback(() => {
+    if (playerWeaponModeRef.current === 'katana') {
+      playerWeaponModeRef.current = 'fists';
+      setPlayerWeaponMode('fists');
+      playTap(mutedRef.current);
+      showDuelBanner('MODO PUÑOS', 1400);
+    } else if (playerHasKatanaRef.current) {
+      playerWeaponModeRef.current = 'katana';
+      setPlayerWeaponMode('katana');
+      playerDrawTimerRef.current = 0.45;
+      playKatanaDraw(mutedRef.current);
+      showDuelBanner('KATANA DESENFUNDADA', 1400);
+    } else {
+      playTap(mutedRef.current);
+      showDuelBanner('SIN KATANA · VE A LA TIENDA', 2200);
+    }
+  }, [showDuelBanner]);
+
+  const buyKatanaFromShop = useCallback(() => {
+    if (!nearbyShopRef.current) return;
+    playTap(mutedRef.current);
+    if (autoFireIntervalRef.current !== null) {
+      window.clearInterval(autoFireIntervalRef.current);
+      autoFireIntervalRef.current = null;
+    }
+    if (document.pointerLockElement && document.exitPointerLock) {
+      document.exitPointerLock();
+    }
+    setShopOpen((prev) => !prev);
+  }, []);
+
+  const purchaseShopWeapon = useCallback((item: SamuraiWeaponItem) => {
+    equippedWeaponRef.current = item;
+    setEquippedWeapon(item);
+    rigRef.current?.setCustomWeapon(item);
+    playerHasKatanaRef.current = true;
+    setPlayerHasKatana(true);
+    playerKatanaClashesRef.current = 0;
+    setPlayerKatanaClashes(0);
+    playerWeaponModeRef.current = 'katana';
+    setPlayerWeaponMode('katana');
+    playerDrawTimerRef.current = 0.52;
+    playShopPickup(mutedRef.current);
+    playKatanaDraw(mutedRef.current);
+    setShopOpen(false);
+    showDuelBanner(`OBTENIDA: ${item.name.toUpperCase()}`, 2800);
+  }, [showDuelBanner]);
+
+  const purchaseShopPower = useCallback((powerId: ElementalPowerId) => {
+    const p = getElementalPower(powerId);
+    equippedPowerRef.current = powerId;
+    setEquippedPower(powerId);
+    powerCooldownRef.current = 0;
+    setPowerReady(true);
+    playShopPickup(mutedRef.current);
+    setShopOpen(false);
+    showDuelBanner(`OBTENIDO: ${p.name.toUpperCase()} (V)`, 2800);
+  }, [showDuelBanner]);
+
+  const triggerSamuraiDashSlam = useCallback(() => {
+    if (
+      mountedHorseIdRef.current !== null ||
+      mountedCarriageIdRef.current !== null ||
+      mountedBoatIdRef.current !== null ||
+      dashCooldownRef.current > 0 ||
+      dashTimerRef.current > 0
+    ) {
+      return;
+    }
+    if (playerHasKatanaRef.current) {
+      playerWeaponModeRef.current = 'katana';
+      setPlayerWeaponMode('katana');
+    }
+    dashTimerRef.current = 0.58;
+    dashDidExplodeRef.current = false;
+    dashCooldownRef.current = 2.8;
+    setDashReady(false);
+    playDashWhoosh(mutedRef.current);
+    showDuelBanner('¡CORTE RELÁMPAGO!', 1200);
+  }, [showDuelBanner]);
+
+  const triggerElementalPower = useCallback(() => {
+    const pid = equippedPowerRef.current;
+    if (!pid || powerCooldownRef.current > 0) return;
+    const p = getElementalPower(pid);
+    const st = playerStateRef.current;
+    const blood = bloodRef.current;
+    const camera = cameraRef.current;
+    if (!blood || !camera) return;
+
+    powerCooldownRef.current = p.cooldownSec;
+    setPowerReady(false);
+    playElementalPower(mutedRef.current, pid);
+    spawnExplosionWaveRef.current?.(st.x, st.z, p.color, p.radius, pid === 'tornado');
+    st.shakeTimer = 0.34;
+    showDuelBanner(`¡${p.name.toUpperCase()}!`, 1800);
+
+    if (pid === 'oro') {
+      const next = Math.min(200, playerHpRef.current + 25);
+      playerHpRef.current = next;
+      setPlayerHp(next);
+    }
+
+    for (const enemy of enemiesRef.current) {
+      if (enemy.lifeState !== 'alive' || enemy.hp <= 0) continue;
+      const dx = enemy.x - st.x;
+      const dz = enemy.z - st.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= p.radius) {
+        const inv = dist > 0.01 ? 1 / dist : 1;
+        enemy.hp = Math.max(0, enemy.hp - p.damage);
+        enemy.provoked = true;
+        enemy.flashTimer = 0.22;
+        enemy.staggerTimer = 0.45;
+        enemy.hitDirX = dx * inv;
+        enemy.hitDirZ = dz * inv;
+        blood.spawnBurst(enemy.x, 1.35, enemy.z, dx * inv, dz * inv, 14, 1.1);
+        const proj = _v1.set(enemy.x, 2.0, enemy.z).project(camera);
+        spawnDamagePop((proj.x * 0.5 + 0.5) * 100, (-proj.y * 0.5 + 0.5) * 100 - 4, p.damage, true, p.name.split(' ')[0].toUpperCase());
+        if (enemy.hp <= 0) {
+          enemy.lifeState = 'dying';
+          enemy.deathTimer = 0;
+          enemy.deathPoolIdx = blood.spawnPool(enemy.x, enemy.z, 0.78);
+          playSamuraiPain(mutedRef.current, true, true);
+          setEliminations((el) => el + 1);
+        }
+      }
+    }
+    combatAlertRef.current = { x: st.x, z: st.z, timer: 4.5 };
+  }, [showDuelBanner]);
+
+  const startDuelWithTarget = useCallback((target: { kind: 'samurai' | 'villager'; id: number }) => {
+    const wl = worldLifeRef.current;
+    const st = playerStateRef.current;
+    if (playerHasKatanaRef.current) {
+      playerWeaponModeRef.current = 'katana';
+      setPlayerWeaponMode('katana');
+    }
+    playerDrawTimerRef.current = 0.42;
+    playKatanaDraw(mutedRef.current);
+
+    let cx = st.x;
+    let cz = st.z;
+    let started = false;
+
+    if (target.kind === 'samurai') {
+      const enemy = enemiesRef.current.find((e) => e.id === target.id);
+      if (enemy && enemy.lifeState === 'alive' && !enemy.provoked) {
+        enemy.provoked = true;
+        enemy.duelMode = true;
+        enemy.hasKatana = true;
+        enemy.clashCount = 0;
+        enemy.fetchingKatana = false;
+        enemy.drawTimer = 0.38;
+        enemy.katanaDrawn = false;
+        enemy.patrolPauseTimer = 0;
+        cx = (st.x + enemy.x) * 0.5;
+        cz = (st.z + enemy.z) * 0.5;
+        started = true;
+      }
+    } else if (wl && wl.challengeVillagerDuel(target.id, mutedRef.current)) {
+      started = true;
+    }
+
+    if (started) {
+      duelSpectateActiveRef.current = true;
+      wl?.setDuelSpectators(true, cx, cz);
+      showDuelBanner('DUELO LIMPIO · ¡ALDEANOS MIRANDO!', 3400);
+    }
+    incomingChallengeRef.current = null;
+    setIncomingChallenge(null);
+    nearbyDuelTargetRef.current = null;
+    setNearbyDuelLabel(null);
+  }, [showDuelBanner]);
+
+  const acceptIncomingChallenge = useCallback(() => {
+    const ch = incomingChallengeRef.current;
+    if (!ch) return;
+    startDuelWithTarget({ kind: ch.kind, id: ch.id });
+    challengeCooldownRef.current = 18;
+  }, [startDuelWithTarget]);
+
+  const declineIncomingChallenge = useCallback(() => {
+    if (!incomingChallengeRef.current) return;
+    playTap(mutedRef.current);
+    incomingChallengeRef.current = null;
+    setIncomingChallenge(null);
+    challengeCooldownRef.current = 14;
+    showDuelBanner('RETO RECHAZADO', 1600);
+  }, [showDuelBanner]);
+
+  const triggerCleanKatanaDuel = useCallback(() => {
+    if (incomingChallengeRef.current) {
+      acceptIncomingChallenge();
+      return;
+    }
+    const target = nearbyDuelTargetRef.current;
+    if (!target) return;
+    startDuelWithTarget(target);
+  }, [acceptIncomingChallenge, startDuelWithTarget]);
 
   const startReload = useCallback(() => {
     if (activeWeaponRef.current.id === 'katana') return;
@@ -531,17 +841,22 @@ export function FreeFireArena({
     const rig = rigRef.current;
     if (!camera || !rig) return;
 
-    // 3-DIRECTION SAMURAI KATANA COMBO (0: Overhead Shōmen-uchi, 1: Right→Left Kesagiri, 2: Left→Right Yoko-giri)
+    // 3-DIRECTION SAMURAI KATANA COMBO OR REALISTIC UNARMED FIST COMBO (PUÑOS)
     if (w.id === 'katana') {
+      const usingFists = playerWeaponModeRef.current === 'fists' || !playerHasKatanaRef.current;
       lastShotAtRef.current = now;
       st.slashCombo = (st.comboResetTimer > 0 ? (st.slashCombo + 1) % 3 : 0) as 0 | 1 | 2;
       st.comboResetTimer = 1.35;
-      st.slashTimer = 0.44;
+      st.slashTimer = usingFists ? 0.34 : 0.44;
       st.slashDidHit = false;
-      st.recoil = 0.35;
+      st.recoil = usingFists ? 0.2 : 0.35;
       setShots((s) => s + 1);
-      // Instant steel air whoosh as the katana winds into position
-      playKatanaCut(mutedRef.current, false, false, false);
+      if (usingFists) {
+        playSamuraiSwing(mutedRef.current);
+      } else {
+        // Instant steel air whoosh as the katana winds into position
+        playKatanaCut(mutedRef.current, false, false, false);
+      }
       return;
     }
 
@@ -769,6 +1084,120 @@ export function FreeFireArena({
     worldLifeRef.current = worldLife;
     envDoorsRef.current = env.doors;
 
+    // Dropped spinning katanas & iron-clash spark burst pools
+    interface DroppedBlade {
+      group: THREE.Group;
+      vx: number;
+      vy: number;
+      vz: number;
+      rotV: number;
+      life: number;
+      grounded: boolean;
+    }
+    const droppedBlades: DroppedBlade[] = [];
+    const dropSteelMat = new THREE.MeshStandardMaterial({ color: 0xe6edf5, metalness: 0.94, roughness: 0.14 });
+    const dropGoldMat = new THREE.MeshStandardMaterial({ color: 0xd4a353, metalness: 0.85, roughness: 0.25 });
+    const dropGripMat = new THREE.MeshStandardMaterial({ color: 0x6b1d24, roughness: 0.72 });
+    const spawnDroppedKatana = (x: number, y: number, z: number, dirX: number, dirZ: number) => {
+      const grp = new THREE.Group();
+      const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.022, 0.26, 6), dropGripMat);
+      hilt.rotation.x = Math.PI / 2;
+      hilt.position.z = -0.4;
+      const guard = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.09, 0.018), dropGoldMat);
+      guard.position.z = -0.26;
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.044, 0.95), dropSteelMat);
+      blade.position.z = 0.22;
+      grp.add(hilt, guard, blade);
+      grp.position.set(x, y, z);
+      scene.add(grp);
+      droppedBlades.push({
+        group: grp,
+        vx: dirX * (3.6 + Math.random() * 1.8) + (Math.random() - 0.5) * 1.8,
+        vy: 4.8 + Math.random() * 1.6,
+        vz: dirZ * (3.6 + Math.random() * 1.8) + (Math.random() - 0.5) * 1.8,
+        rotV: 11 + Math.random() * 5,
+        life: 14,
+        grounded: false,
+      });
+      if (droppedBlades.length > 12) {
+        const old = droppedBlades.shift();
+        if (old) scene.remove(old.group);
+      }
+    };
+    spawnDroppedBladeRef.current = spawnDroppedKatana;
+
+    interface SparkParticle {
+      mesh: THREE.Mesh;
+      vx: number;
+      vy: number;
+      vz: number;
+      life: number;
+    }
+    const sparks: SparkParticle[] = [];
+    const sparkGeo = new THREE.BoxGeometry(0.032, 0.032, 0.14);
+    const sparkMat = new THREE.MeshBasicMaterial({ color: 0xffe8a3 });
+    const spawnClashSparks = (x: number, y: number, z: number) => {
+      for (let i = 0; i < 10; i++) {
+        const m = new THREE.Mesh(sparkGeo, sparkMat);
+        m.position.set(x, y, z);
+        const a = Math.random() * Math.PI * 2;
+        const spd = 2.8 + Math.random() * 4.5;
+        scene.add(m);
+        sparks.push({
+          mesh: m,
+          vx: Math.cos(a) * spd,
+          vy: 1.5 + Math.random() * 3.8,
+          vz: Math.sin(a) * spd,
+          life: 0.28 + Math.random() * 0.16,
+        });
+      }
+    };
+    spawnClashSparksRef.current = spawnClashSparks;
+
+    // Ground-slam explosion shockwave ring + elemental vortex & debris particles!
+    interface ShockwaveEffect {
+      ring: THREE.Mesh;
+      pillar: THREE.Mesh | null;
+      life: number;
+      maxLife: number;
+      maxRadius: number;
+      isTornado: boolean;
+    }
+    const shockwaves: ShockwaveEffect[] = [];
+    const spawnExplosionWave = (x: number, z: number, color: number, radius: number, isTornado = false) => {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.4, 1.35, 32),
+        new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.92,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(x, 0.14, z);
+      scene.add(ring);
+      let pillar: THREE.Mesh | null = null;
+      if (isTornado || radius >= 7.0) {
+        pillar = new THREE.Mesh(
+          new THREE.ConeGeometry(isTornado ? 2.4 : 1.3, isTornado ? 7.8 : 4.2, 16, 1, true),
+          new THREE.MeshBasicMaterial({
+            color,
+            transparent: true,
+            opacity: isTornado ? 0.55 : 0.42,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          })
+        );
+        pillar.rotation.x = isTornado ? Math.PI : 0;
+        pillar.position.set(x, isTornado ? 3.8 : 2.1, z);
+        scene.add(pillar);
+      }
+      shockwaves.push({ ring, pillar, life: 0.85, maxLife: 0.85, maxRadius: radius, isTornado });
+    };
+    spawnExplosionWaveRef.current = spawnExplosionWave;
+
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
     }
@@ -833,12 +1262,16 @@ export function FreeFireArena({
       const mvCfg = movementSettingsRef.current;
       const ridingNow = mountedHorseIdRef.current !== null;
       const drivingNow = mountedCarriageIdRef.current !== null;
-      const ridingVehicle = ridingNow || drivingNow;
-      const baseSpeed = drivingNow
-        ? 12.5 * mvCfg.moveSpeed
-        : ridingNow
-          ? 16.5 * mvCfg.moveSpeed
-          : (st.posture === 'prone' ? 2.8 : st.posture === 'crouch' ? 5.4 : 9.0) * mvCfg.moveSpeed;
+      const sailingNow = mountedBoatIdRef.current !== null;
+      const ridingVehicle = ridingNow || drivingNow || sailingNow;
+      const wadingNow = !ridingVehicle && env.isWaterAt(st.x, st.z);
+      const baseSpeed = sailingNow
+        ? 11.2 * mvCfg.moveSpeed
+        : drivingNow
+          ? 12.5 * mvCfg.moveSpeed
+          : ridingNow
+            ? 16.5 * mvCfg.moveSpeed
+            : (st.posture === 'prone' ? 2.8 : st.posture === 'crouch' ? 5.4 : 9.0) * mvCfg.moveSpeed * (wadingNow ? 0.8 : 1);
       const maxSpeed = baseSpeed * (st.abilityTimer > 0 ? 1.35 : 1);
 
       let targetVx = 0;
@@ -856,7 +1289,7 @@ export function FreeFireArena({
         targetVz = (_right.z * nx - _forward.z * nz) * maxSpeed;
       }
 
-      // Only rotate the character body with the camera when walking, attacking, or riding/driving
+      // Only rotate the character body with the camera when walking, attacking, or riding/driving/sailing
       if (movingMag > 0.05 || st.slashTimer > 0 || ridingVehicle) {
         let diff = st.camYaw - st.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
@@ -865,15 +1298,27 @@ export function FreeFireArena({
         st.yaw += diff * Math.min(1, dt * turnRate);
       }
 
-      const accel = (st.grounded ? (movingMag > 0.05 ? (ridingVehicle ? 14 : 24) : (ridingVehicle ? 11 : 20)) : 12) * mvCfg.agility;
+      const accel = (st.grounded ? (movingMag > 0.05 ? (sailingNow ? 7 : ridingVehicle ? 14 : 24) : (sailingNow ? 4.5 : ridingVehicle ? 11 : 20)) : 12) * mvCfg.agility;
       st.velX = THREE.MathUtils.damp(st.velX, targetVx, accel, dt);
       st.velZ = THREE.MathUtils.damp(st.velZ, targetVz, accel, dt);
 
       const rawNextX = Math.max(-WORLD_BOUND, Math.min(WORLD_BOUND, st.x + st.velX * dt));
       const rawNextZ = Math.max(-WORLD_BOUND, Math.min(WORLD_BOUND, st.z + st.velZ * dt));
-      const resolvedPlayer = env.resolveCollisions(rawNextX, rawNextZ, drivingNow ? 1.5 : ridingNow ? 0.85 : 0.45);
-      st.x = resolvedPlayer.x;
-      st.z = resolvedPlayer.z;
+      if (sailingNow) {
+        // Keep boats gliding inside water (slide smoothly along the shoreline sand!)
+        if (env.isWaterAt(rawNextX, rawNextZ)) {
+          st.x = rawNextX;
+          st.z = rawNextZ;
+        } else if (env.isWaterAt(rawNextX, st.z)) {
+          st.x = rawNextX;
+        } else if (env.isWaterAt(st.x, rawNextZ)) {
+          st.z = rawNextZ;
+        }
+      } else {
+        const resolvedPlayer = env.resolveCollisions(rawNextX, rawNextZ, drivingNow ? 1.5 : ridingNow ? 0.85 : 0.45);
+        st.x = resolvedPlayer.x;
+        st.z = resolvedPlayer.z;
+      }
 
       const currentSpeed = Math.hypot(st.velX, st.velZ);
       const speedNorm = Math.min(1, currentSpeed / Math.max(0.1, baseSpeed));
@@ -914,13 +1359,18 @@ export function FreeFireArena({
       }
       st.landSquash = THREE.MathUtils.damp(st.landSquash, 0, 18, dt);
 
-      // Animate character root transform (seated in saddle or carriage bench!)
-      if (drivingNow && mountedCarriageIdRef.current !== null) {
+      // Animate character root transform (seated in saddle, carriage bench, boat, or wading in shallow beach water!)
+      if (sailingNow && mountedBoatIdRef.current !== null) {
+        rig.root.position.set(st.x, st.y + 0.34, st.z);
+        rig.root.rotation.y = st.yaw;
+        worldLife.updateMountedBoat(mountedBoatIdRef.current, dt, st.x, st.z, st.yaw, currentSpeed, mutedRef.current);
+      } else if (drivingNow && mountedCarriageIdRef.current !== null) {
         rig.root.position.set(st.x - Math.sin(st.yaw) * 0.48, st.y + 1.15, st.z - Math.cos(st.yaw) * 0.48);
         rig.root.rotation.y = st.yaw;
         worldLife.updateMountedCarriage(mountedCarriageIdRef.current, dt, st.x, st.z, st.yaw, currentSpeed, mutedRef.current);
       } else {
-        rig.root.position.set(st.x, st.y + (ridingNow ? 1.02 : 0), st.z);
+        const wadeSink = wadingNow && st.grounded ? -0.22 : 0;
+        rig.root.position.set(st.x, st.y + (ridingNow ? 1.02 : wadeSink), st.z);
         rig.root.rotation.y = st.yaw;
         if (ridingNow && mountedHorseIdRef.current !== null) {
           worldLife.updateMountedHorse(mountedHorseIdRef.current, dt, st.x, st.z, st.yaw, currentSpeed, mutedRef.current);
@@ -962,8 +1412,14 @@ export function FreeFireArena({
       rig.bodyGroup.rotation.z = THREE.MathUtils.damp(rig.bodyGroup.rotation.z, strafeRoll, 20, dt);
       rig.bodyGroup.rotation.y = THREE.MathUtils.damp(rig.bodyGroup.rotation.y, hipTurn, 18, dt);
 
-      // Samurai Suriashi / Kamae Footwork (or seated pose on horse / carriage bench!)
-      if (drivingNow) {
+      // Samurai Suriashi / Kamae Footwork (or seated pose on horse / carriage / boat!)
+      if (sailingNow) {
+        const rowLean = currentSpeed > 0.6 ? Math.sin(st.walkPhase * 0.7) * 0.04 : 0;
+        rig.leftLegPivot.rotation.set(1.22 + rowLean, 0, -0.1);
+        rig.rightLegPivot.rotation.set(1.22 + rowLean, 0, 0.1);
+        rig.leftKneePivot.rotation.x = -1.25;
+        rig.rightKneePivot.rotation.x = -1.25;
+      } else if (drivingNow) {
         const bounce = currentSpeed > 0.8 ? Math.sin(st.walkPhase * 1.1) * 0.035 : 0;
         rig.leftLegPivot.rotation.set(1.18 + bounce, 0, -0.08);
         rig.rightLegPivot.rotation.set(1.18 - bounce, 0, 0.08);
@@ -976,7 +1432,7 @@ export function FreeFireArena({
         rig.leftKneePivot.rotation.x = -0.82;
         rig.rightKneePivot.rotation.x = -0.82;
       } else {
-        // Always restore legs to normal straight alignment when off the horse/carriage
+        // Always restore legs to normal straight alignment when off the horse/carriage/boat
         rig.leftLegPivot.rotation.z = THREE.MathUtils.damp(rig.leftLegPivot.rotation.z, 0, 26, dt);
         rig.rightLegPivot.rotation.z = THREE.MathUtils.damp(rig.rightLegPivot.rotation.z, 0, 26, dt);
         rig.leftLegPivot.rotation.y = THREE.MathUtils.damp(rig.leftLegPivot.rotation.y, 0, 26, dt);
@@ -1064,20 +1520,194 @@ export function FreeFireArena({
           ? -Math.sin(st.walkPhase) * 0.065 * speedNorm
           : 0;
       const isKatanaHeld = activeWeaponRef.current.id === 'katana';
+      const isUsingFists = isKatanaHeld && (playerWeaponModeRef.current === 'fists' || !playerHasKatanaRef.current);
+      // Hide blade visually when player switches to bare fists or is disarmed!
+      rig.weaponAnchor.visible = !isUsingFists;
+
+      // Update dash & elemental power cooldowns
+      if (dashCooldownRef.current > 0) {
+        dashCooldownRef.current = Math.max(0, dashCooldownRef.current - dt);
+        if (dashCooldownRef.current === 0) setDashReady(true);
+      }
+      if (powerCooldownRef.current > 0) {
+        powerCooldownRef.current = Math.max(0, powerCooldownRef.current - dt);
+        if (powerCooldownRef.current === 0) setPowerReady(true);
+      }
+
+      // Black Blood Flames (llamas negras de sangre) engulf player whenever fighting!
+      let nearHostile = false;
+      for (const en of enemies) {
+        if (en.lifeState === 'alive' && (en.provoked || Math.hypot(en.x - st.x, en.z - st.z) < 8.5)) {
+          if (Math.hypot(en.x - st.x, en.z - st.z) < 16) {
+            nearHostile = true;
+            break;
+          }
+        }
+      }
+      const flameIntensity =
+        dashTimerRef.current > 0 || st.slashTimer > 0 || playerDrawTimerRef.current > 0 || combatAlertRef.current.timer > 0 || nearHostile
+          ? 1.0
+          : 0.0;
+      rig.updateCombatFlames(flameIntensity, dt, now);
+
+      // Update shockwave ground explosions & elemental vortexes
+      for (let i = shockwaves.length - 1; i >= 0; i--) {
+        const sw = shockwaves[i];
+        sw.life -= dt;
+        const p = 1 - Math.max(0, sw.life / sw.maxLife);
+        sw.ring.scale.setScalar(0.6 + p * sw.maxRadius * 0.85);
+        (sw.ring.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - p) * 0.92);
+        if (sw.pillar) {
+          sw.pillar.rotation.y += dt * (sw.isTornado ? 14 : 3.5);
+          sw.pillar.scale.set(0.8 + p * 1.15, 1 + p * 0.35, 0.8 + p * 1.15);
+          (sw.pillar.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - p) * 0.55);
+        }
+        if (sw.life <= 0) {
+          scene.remove(sw.ring);
+          sw.ring.geometry.dispose();
+          (sw.ring.material as THREE.Material).dispose();
+          if (sw.pillar) {
+            scene.remove(sw.pillar);
+            sw.pillar.geometry.dispose();
+            (sw.pillar.material as THREE.Material).dispose();
+          }
+          shockwaves.splice(i, 1);
+        }
+      }
+
+      // Fast Samurai Dash-Slash + Exploding Ground Slam (Corte Rápido)!
+      if (dashTimerRef.current > 0) {
+        dashTimerRef.current = Math.max(0, dashTimerRef.current - dt);
+        const dp = 1 - dashTimerRef.current / 0.58;
+        if (dp < 0.52) {
+          // Ultra-fast forward dash lunge
+          const dashSpd = 21.0;
+          const nextDash = env.resolveCollisions(
+            st.x - Math.sin(st.yaw) * dashSpd * dt,
+            st.z - Math.cos(st.yaw) * dashSpd * dt,
+            0.48
+          );
+          st.x = Math.max(-WORLD_BOUND + 2, Math.min(WORLD_BOUND - 2, nextDash.x));
+          st.z = Math.max(-WORLD_BOUND + 2, Math.min(WORLD_BOUND - 2, nextDash.z));
+          rig.upperBodyPivot.rotation.x = -0.45;
+          rig.rightArmPivot.rotation.set(-2.25 * (dp / 0.52), -0.1, -0.12);
+          rig.leftArmPivot.rotation.set(-2.05 * (dp / 0.52), 0.2, 0.16);
+          rig.weaponAnchor.position.x = 0.01;
+          rig.weaponAnchor.rotation.set(0, 0, 0);
+        } else {
+          // Explosive ground slam!
+          const sp = (dp - 0.52) / 0.48;
+          rig.upperBodyPivot.rotation.x = THREE.MathUtils.lerp(-0.45, -0.6, Math.sin(sp * Math.PI));
+          rig.rightArmPivot.rotation.set(THREE.MathUtils.lerp(-2.25, 0.85, Math.min(1, sp * 1.4)), 0, 0);
+          rig.leftArmPivot.rotation.set(THREE.MathUtils.lerp(-2.05, 0.45, Math.min(1, sp * 1.4)), 0.15, 0.18);
+          if (!dashDidExplodeRef.current) {
+            dashDidExplodeRef.current = true;
+            const hitX = st.x - Math.sin(st.yaw) * 1.9;
+            const hitZ = st.z - Math.cos(st.yaw) * 1.9;
+            playGroundExplosion(mutedRef.current);
+            spawnExplosionWave(hitX, hitZ, equippedWeaponRef.current.slashColor || 0xff4500, 7.6, false);
+            spawnClashSparks(hitX, 0.55, hitZ);
+            st.shakeTimer = 0.42;
+            const slamDmg = Math.max(85, Math.round(equippedWeaponRef.current.headDamage * 0.95));
+            for (const enemy of enemiesRef.current) {
+              if (enemy.lifeState !== 'alive' || enemy.hp <= 0) continue;
+              const dx = enemy.x - hitX;
+              const dz = enemy.z - hitZ;
+              const dist = Math.hypot(dx, dz);
+              if (dist <= 7.6) {
+                const inv = dist > 0.01 ? 1 / dist : 1;
+                enemy.hp = Math.max(0, enemy.hp - slamDmg);
+                enemy.provoked = true;
+                enemy.flashTimer = 0.22;
+                enemy.staggerTimer = 0.5;
+                enemy.hitDirX = dx * inv;
+                enemy.hitDirZ = dz * inv;
+                blood.spawnBurst(enemy.x, 1.35, enemy.z, dx * inv, dz * inv, 16, 1.15);
+                const proj = _v1.set(enemy.x, 2.0, enemy.z).project(camera);
+                spawnDamagePop((proj.x * 0.5 + 0.5) * 100, (-proj.y * 0.5 + 0.5) * 100 - 4, slamDmg, true, '¡EXPLOSIÓN!');
+                if (enemy.hp <= 0) {
+                  enemy.lifeState = 'dying';
+                  enemy.deathTimer = 0;
+                  enemy.deathPoolIdx = blood.spawnPool(enemy.x, enemy.z, 0.78);
+                  playSamuraiPain(mutedRef.current, true, true);
+                  setEliminations((el) => el + 1);
+                }
+              }
+            }
+            combatAlertRef.current = { x: st.x, z: st.z, timer: 4.5 };
+          }
+        }
+      }
 
       // Subtle realistic ambient sheen shimmer on steel/wet fabric
       rig.updateBlood(dt);
+
+      // Update dropped spinning katanas & metallic clash sparks
+      for (let i = droppedBlades.length - 1; i >= 0; i--) {
+        const db = droppedBlades[i];
+        db.life -= dt;
+        if (!db.grounded) {
+          db.vy -= 14.5 * dt;
+          db.group.position.x += db.vx * dt;
+          db.group.position.y += db.vy * dt;
+          db.group.position.z += db.vz * dt;
+          db.group.rotation.x += db.rotV * dt;
+          db.group.rotation.z += db.rotV * 0.45 * dt;
+          if (db.group.position.y <= 0.06) {
+            db.group.position.y = 0.06;
+            if (Math.abs(db.vy) > 1.8) {
+              db.vy = -db.vy * 0.36;
+              db.vx *= 0.55;
+              db.vz *= 0.55;
+              db.rotV *= 0.55;
+            } else {
+              db.grounded = true;
+              db.group.rotation.x = 0;
+              db.group.rotation.z = Math.PI / 2;
+            }
+          }
+        }
+        if (db.life <= 0) {
+          scene.remove(db.group);
+          droppedBlades.splice(i, 1);
+        }
+      }
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const sp = sparks[i];
+        sp.life -= dt;
+        sp.vy -= 11.5 * dt;
+        sp.mesh.position.x += sp.vx * dt;
+        sp.mesh.position.y += sp.vy * dt;
+        sp.mesh.position.z += sp.vz * dt;
+        sp.mesh.scale.setScalar(Math.max(0.05, sp.life * 2.5));
+        if (sp.life <= 0) {
+          scene.remove(sp.mesh);
+          sparks.splice(i, 1);
+        }
+      }
 
       if (st.comboResetTimer > 0 && st.slashTimer <= 0) {
         st.comboResetTimer = Math.max(0, st.comboResetTimer - dt);
       }
 
-      if (st.slashTimer > 0) {
+      if (playerDrawTimerRef.current > 0) {
+        playerDrawTimerRef.current = Math.max(0, playerDrawTimerRef.current - dt);
+        const dp = 1 - playerDrawTimerRef.current / 0.55;
+        if (dp < 0.45) {
+          rig.leftArmPivot.rotation.set(-0.78, 0.35, 0.22);
+          rig.rightArmPivot.rotation.set(-0.62, 0.92, 0.38);
+        } else {
+          const k = (dp - 0.45) / 0.55;
+          rig.rightArmPivot.rotation.set(THREE.MathUtils.lerp(-1.15, -0.35, k), THREE.MathUtils.lerp(0.92, -0.22, k), THREE.MathUtils.lerp(0.35, -0.05, k));
+          rig.leftArmPivot.rotation.set(THREE.MathUtils.lerp(-0.78, -0.5, k), 0.28, 0.2);
+        }
+      } else if (st.slashTimer > 0) {
+        const attackDur = isUsingFists ? 0.34 : 0.44;
         st.slashTimer = Math.max(0, st.slashTimer - dt);
-        const progress = 1 - st.slashTimer / 0.44;
+        const progress = 1 - st.slashTimer / attackDur;
         const combo = st.slashCombo;
 
-        // Trigger actual katana hit, blood spray, realistic samurai scream & cut audio right at strike apex!
+        // Trigger actual katana/fist hit, iron sword clashes, disarming, blood spray & audio right at apex!
         if (!st.slashDidHit && progress >= 0.4) {
           st.slashDidHit = true;
           const w = activeWeaponRef.current;
@@ -1095,28 +1725,116 @@ export function FreeFireArena({
             const dx = enemy.x - st.x;
             const dz = enemy.z - st.z;
             const dist = Math.hypot(dx, dz);
-            if (dist > 6.5) continue;
+            const eqW = equippedWeaponRef.current;
+            if (dist > eqW.range) continue;
 
             const invD = dist > 0.001 ? 1 / dist : 1;
             const dot = (dx * invD) * forwardX + (dz * invD) * forwardZ;
             const wideArc = combo === 0 ? 0.14 : -0.05;
             if (dist < 2.4 || dot > wideArc) {
+              // FAST SAMURAI REACTIVE DODGE! (Sidesteps quickly out of katana swings with dust sparks!)
+              if (
+                enemy.provoked &&
+                enemy.staggerTimer <= 0 &&
+                enemy.drawTimer <= 0 &&
+                enemy.dodgeTimer <= 0 &&
+                enemy.dodgeCooldown <= 0 &&
+                Math.random() < (enemy.duelMode ? 0.36 : 0.28)
+              ) {
+                enemy.dodgeDir = Math.random() > 0.5 ? 1 : -1;
+                enemy.dodgeTimer = 0.24;
+                enemy.dodgeCooldown = 0.85;
+                enemy.attackTimer = 0;
+                spawnClashSparks(enemy.x, 0.35, enemy.z);
+                playSamuraiSwing(mutedRef.current);
+                const dProj = _v1.set(enemy.x, 2.05, enemy.z).project(camera);
+                spawnDamagePop((dProj.x * 0.5 + 0.5) * 100, (-dProj.y * 0.5 + 0.5) * 100 - 4, 0, false, '¡ESQUIVÓ!');
+                continue;
+              }
+
+              // REALISTIC IRON BLADE-ON-BLADE CLASH & DISARMING! (When both fighters swing/guard with katanas)
+              const canClash =
+                !isUsingFists &&
+                enemy.hasKatana &&
+                enemy.katanaDrawn &&
+                enemy.staggerTimer <= 0 &&
+                enemy.drawTimer <= 0 &&
+                (enemy.attackTimer > 0 || Math.random() < (enemy.duelMode ? 0.44 : 0.3));
+
+              if (canClash) {
+                enemy.clashCount += 1;
+                playerKatanaClashesRef.current += 1;
+                setPlayerKatanaClashes(playerKatanaClashesRef.current);
+
+                const clashX = (st.x + enemy.x) * 0.5;
+                const clashZ = (st.z + enemy.z) * 0.5;
+                spawnClashSparks(clashX, 1.38, clashZ);
+                if (enemy.clashCount >= 3 || playerKatanaClashesRef.current >= 3) {
+                  playIronClashHeavy(mutedRef.current);
+                } else {
+                  playSwordClash(mutedRef.current);
+                }
+                enemy.staggerTimer = 0.22;
+                enemy.hitDirX = dx * invD;
+                enemy.hitDirZ = dz * invD;
+                enemy.attackTimer = 0;
+                enemy.attackCooldown = 0.72;
+                st.shakeTimer = 0.16;
+
+                const hitPos = _v1.set(clashX, 1.68, clashZ);
+                const proj = hitPos.project(camera);
+                spawnDamagePop((proj.x * 0.5 + 0.5) * 100, (-proj.y * 0.5 + 0.5) * 100 - 6, 0, true, '¡CLANG!');
+
+                // After 5 sustained iron clashes, Samurai's katana flies off -> continues with fists / runs to Shop!
+                if (enemy.clashCount >= 5) {
+                  enemy.hasKatana = false;
+                  enemy.katanaDrawn = false;
+                  enemy.handKatana.visible = false;
+                  enemy.scabbardHilt.visible = false;
+                  enemy.clashCount = 0;
+                  playKatanaDisarm(mutedRef.current);
+                  spawnDroppedKatana(enemy.x, 1.4, enemy.z, dx * invD, dz * invD);
+                  spawnDamagePop((proj.x * 0.5 + 0.5) * 100, (-proj.y * 0.5 + 0.5) * 100 - 13, 0, true, '¡DESARMADO!');
+                }
+
+                // After weapon durability hits 0 clashes, Player's blade flies off -> switches to Fists until buying at Shop!
+                if (playerKatanaClashesRef.current >= eqW.maxClashes && playerHasKatanaRef.current) {
+                  playerHasKatanaRef.current = false;
+                  setPlayerHasKatana(false);
+                  playerWeaponModeRef.current = 'fists';
+                  setPlayerWeaponMode('fists');
+                  playKatanaDisarm(mutedRef.current);
+                  spawnDroppedKatana(st.x, 1.4, st.z, -dx * invD, -dz * invD);
+                  showDuelBanner('¡ARMA CAÍDA! USA PUÑOS O VE A LA ARMERÍA', 3800);
+                }
+                combatAlertRef.current = { x: st.x, z: st.z, timer: 4.0 };
+                continue;
+              }
+
               connected = true;
               const isCrit = dot > 0.72 || st.pitch > 0.08;
               if (isCrit) anyCrit = true;
-              const dmg = isCrit ? w.headDamage : w.bodyDamage;
+              const dmg = isUsingFists
+                ? isCrit
+                  ? 26
+                  : 16
+                : isCrit
+                  ? eqW.headDamage
+                  : eqW.bodyDamage;
               enemy.hp = Math.max(0, enemy.hp - dmg);
               enemy.flashTimer = 0.16;
               enemy.dodgeTimer = 0;
 
-              // Provoke attacked samurai AND alert nearby police-style samurai comrades within 18m!
+              // Provoke attacked samurai AND alert nearby comrades (skip gang-up during clean 1v1 duel!)
               enemy.provoked = true;
-              for (const ally of enemiesRef.current) {
-                if (ally.lifeState === 'alive' && !ally.provoked) {
-                  const ad = Math.hypot(ally.x - enemy.x, ally.z - enemy.z);
-                  if (ad <= 18) {
-                    ally.provoked = true;
-                    ally.patrolPauseTimer = 0;
+              if (!enemy.duelMode) {
+                for (const ally of enemiesRef.current) {
+                  if (ally.lifeState === 'alive' && !ally.provoked && !ally.duelMode) {
+                    const ad = Math.hypot(ally.x - enemy.x, ally.z - enemy.z);
+                    if (ad <= 18) {
+                      ally.provoked = true;
+                      ally.patrolPauseTimer = 0;
+                    }
                   }
                 }
               }
@@ -1129,17 +1847,18 @@ export function FreeFireArena({
                 enemy.attackTimer = 0;
                 enemy.attackCooldown = 0.9;
               }
-              enemy.woundsCount += 1;
-              enemy.bleedTimer = 14;
-              enemy.bleedRate = Math.min(13.5, enemy.bleedRate + (isCrit ? 4.2 : 2.8));
-              enemy.bleedTick = 0.25;
-
-              enemy.woundMeshes.forEach((wm, idx) => {
-                const mat = wm.material as THREE.MeshStandardMaterial;
-                if (idx < enemy.woundsCount) {
-                  mat.opacity = Math.min(0.92, 0.55 + (enemy.woundsCount - idx) * 0.14);
-                }
-              });
+              if (!isUsingFists) {
+                enemy.woundsCount += 1;
+                enemy.bleedTimer = 14;
+                enemy.bleedRate = Math.min(13.5, enemy.bleedRate + (isCrit ? 4.2 : 2.8));
+                enemy.bleedTick = 0.25;
+                enemy.woundMeshes.forEach((wm, idx) => {
+                  const mat = wm.material as THREE.MeshStandardMaterial;
+                  if (idx < enemy.woundsCount) {
+                    mat.opacity = Math.min(0.92, 0.55 + (enemy.woundsCount - idx) * 0.14);
+                  }
+                });
+              }
 
               const hitY = isCrit ? 1.72 : combo === 0 ? 1.38 : 1.24;
               const sprayX = enemy.hitDirX * 0.6 + rightX * dirSign * 0.65;
@@ -1150,8 +1869,8 @@ export function FreeFireArena({
                 enemy.z - enemy.hitDirZ * 0.14,
                 sprayX,
                 sprayZ,
-                enemy.hp <= 0 ? 22 : isCrit ? 15 : 11,
-                enemy.hp <= 0 ? 1.25 : isCrit ? 1.05 : 0.88
+                isUsingFists ? (isCrit ? 5 : 2) : enemy.hp <= 0 ? 22 : isCrit ? 15 : 11,
+                isUsingFists ? 0.55 : enemy.hp <= 0 ? 1.25 : isCrit ? 1.05 : 0.88
               );
 
               setHits((h) => h + 1);
@@ -1161,7 +1880,7 @@ export function FreeFireArena({
               const proj = hitPos.project(camera);
               const sx = (proj.x * 0.5 + 0.5) * 100;
               const sy = (-proj.y * 0.5 + 0.5) * 100;
-              spawnDamagePop(sx, sy - 4, dmg, isCrit);
+              spawnDamagePop(sx, sy - 4, dmg, isCrit, isUsingFists && isCrit ? 'PUÑO' : undefined);
 
               if (isCrit) {
                 setHeadshots((hs) => hs + 1);
@@ -1187,15 +1906,15 @@ export function FreeFireArena({
             }
           }
 
-          // Also allow player to slash villagers (they scream, bleed, grab brooms/katanas & fight back!)
+          // Also allow player to slash or punch villagers (they scream, bleed, grab brooms/katanas & fight back!)
           const vRes = worldLife.hitVillagers(
             st.x,
             st.z,
             st.yaw,
             st.pitch,
             combo,
-            w.bodyDamage,
-            w.headDamage,
+            isUsingFists ? 14 : equippedWeaponRef.current.bodyDamage,
+            isUsingFists ? 24 : equippedWeaponRef.current.headDamage,
             camera,
             blood
           );
@@ -1220,13 +1939,35 @@ export function FreeFireArena({
           }
 
           if (connected) {
-            playKatanaCut(mutedRef.current, true, anyCrit, anyFatal);
+            if (isUsingFists) {
+              playPunchHit(mutedRef.current, anyCrit || anyFatal);
+            } else {
+              playKatanaCut(mutedRef.current, true, anyCrit, anyFatal);
+            }
             playSamuraiPain(mutedRef.current, anyCrit, anyFatal);
             combatAlertRef.current = { x: st.x, z: st.z, timer: 4.0 };
           }
         }
 
-        if (combo === 0) {
+        if (isUsingFists) {
+          // REALISTIC 3-STAGE FIST COMBO (0: Left Jab, 1: Right Cross, 2: Heavy Hook)
+          const pFlash = Math.sin(progress * Math.PI);
+          if (combo === 0) {
+            rig.upperBodyPivot.rotation.y = THREE.MathUtils.lerp(-hipTurn, 0.36 - hipTurn, pFlash);
+            rig.leftArmPivot.rotation.set(THREE.MathUtils.lerp(-0.95, -1.62, pFlash), 0.14, 0.18);
+            rig.rightArmPivot.rotation.set(-0.95, -0.25, -0.18);
+          } else if (combo === 1) {
+            rig.upperBodyPivot.rotation.y = THREE.MathUtils.lerp(-hipTurn, -0.44 - hipTurn, pFlash);
+            rig.rightArmPivot.rotation.set(THREE.MathUtils.lerp(-0.95, -1.68, pFlash), -0.18, -0.16);
+            rig.leftArmPivot.rotation.set(-0.92, 0.25, 0.18);
+          } else {
+            rig.upperBodyPivot.rotation.y = THREE.MathUtils.lerp(-hipTurn, -0.58 - hipTurn, pFlash);
+            rig.upperBodyPivot.rotation.x = THREE.MathUtils.lerp(-0.04, -0.18, pFlash);
+            rig.rightArmPivot.rotation.set(THREE.MathUtils.lerp(-0.85, -1.45, pFlash), THREE.MathUtils.lerp(-0.9, 0.85, progress), -0.42);
+            rig.leftArmPivot.rotation.set(-1.05, 0.28, 0.22);
+          }
+          (rig.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = 0;
+        } else if (combo === 0) {
           // STRIKE 1: Jōdan → Shōmen-uchi (High overhead raise & vertical downward cleave!)
           if (progress < 0.36) {
             const u = progress / 0.36;
@@ -1402,54 +2143,80 @@ export function FreeFireArena({
           }
         }
       } else {
-        // Disciplined Samurai Guard Stance (Chūdan-no-kamae when poised, sleek low-blade run when sprinting!)
+        // Disciplined Samurai Guard Stance (Chūdan-no-kamae poised, lean-forward reverse-blade sprint when running!)
+        const isSprintingKatana = isKatanaHeld && !isUsingFists && speedNorm > 0.35 && st.posture !== 'prone';
+        const sprintBlend = isSprintingKatana ? Math.min(1, (speedNorm - 0.35) / 0.5) : 0;
         const targetUpperY = -hipTurn + runTwist;
-        const targetUpperX = st.posture === 'prone' ? 0.12 : -0.05 * speedNorm + idleBreath * 0.5;
+        const targetUpperX =
+          st.posture === 'prone'
+            ? 0.12
+            : THREE.MathUtils.lerp(-0.05 * speedNorm, -0.3, sprintBlend) + idleBreath * 0.5;
         rig.upperBodyPivot.rotation.y = THREE.MathUtils.damp(rig.upperBodyPivot.rotation.y, targetUpperY, 13, dt);
         rig.upperBodyPivot.rotation.x = THREE.MathUtils.damp(rig.upperBodyPivot.rotation.x, targetUpperX, 12, dt);
-        rig.upperBodyPivot.position.y = 1.04 + idleBreath;
+        rig.upperBodyPivot.position.y = 1.04 + idleBreath - 0.05 * sprintBlend;
 
         const armBob = st.grounded ? Math.sin(st.walkPhase) * 0.12 * speedNorm : -0.14;
         if (isKatanaHeld) {
-          // Two-handed samurai guard while calm/slow; swept low blade alongside body when rushing
-          const rush = Math.min(1, Math.max(0, (speedNorm - 0.55) / 0.45));
-          rig.rightArmPivot.rotation.x = THREE.MathUtils.damp(
-            rig.rightArmPivot.rotation.x,
-            st.pitch * 0.4 + THREE.MathUtils.lerp(-0.42, 0.34, rush) + armBob,
-            15,
-            dt
-          );
-          rig.rightArmPivot.rotation.y = THREE.MathUtils.damp(
-            rig.rightArmPivot.rotation.y,
-            THREE.MathUtils.lerp(-0.24, -0.48, rush),
-            14,
-            dt
-          );
-          rig.rightArmPivot.rotation.z = THREE.MathUtils.damp(
-            rig.rightArmPivot.rotation.z,
-            THREE.MathUtils.lerp(-0.08, -0.22, rush),
-            14,
-            dt
-          );
+          if (isUsingFists) {
+            // Raised boxer / martial arts bare-fist guard stance!
+            const fistBob = Math.sin(now * 0.008) * 0.04;
+            rig.rightArmPivot.rotation.x = THREE.MathUtils.damp(rig.rightArmPivot.rotation.x, -1.05 + fistBob + armBob * 0.45, 14, dt);
+            rig.rightArmPivot.rotation.y = THREE.MathUtils.damp(rig.rightArmPivot.rotation.y, -0.32, 14, dt);
+            rig.rightArmPivot.rotation.z = THREE.MathUtils.damp(rig.rightArmPivot.rotation.z, -0.22, 14, dt);
+            rig.leftArmPivot.rotation.x = THREE.MathUtils.damp(rig.leftArmPivot.rotation.x, -1.12 - fistBob - armBob * 0.45, 14, dt);
+            rig.leftArmPivot.rotation.y = THREE.MathUtils.damp(rig.leftArmPivot.rotation.y, 0.34, 14, dt);
+            rig.leftArmPivot.rotation.z = THREE.MathUtils.damp(rig.leftArmPivot.rotation.z, 0.22, 14, dt);
+            rig.weaponAnchor.position.x = 0.01;
+            rig.weaponAnchor.rotation.set(0, 0, 0);
+          } else {
+            // Samurai sprint: hold sword cleanly AWAY from body, hilt forward (-Z), cutting edge pointing DOWN toward the floor!
+            rig.rightArmPivot.rotation.x = THREE.MathUtils.damp(
+              rig.rightArmPivot.rotation.x,
+              st.pitch * 0.25 * (1 - sprintBlend) + THREE.MathUtils.lerp(-0.42, 0.36, sprintBlend) + armBob * (1 - sprintBlend * 0.5),
+              15,
+              dt
+            );
+            rig.rightArmPivot.rotation.y = THREE.MathUtils.damp(
+              rig.rightArmPivot.rotation.y,
+              THREE.MathUtils.lerp(-0.24, -0.34, sprintBlend),
+              14,
+              dt
+            );
+            rig.rightArmPivot.rotation.z = THREE.MathUtils.damp(
+              rig.rightArmPivot.rotation.z,
+              THREE.MathUtils.lerp(-0.08, -0.58, sprintBlend),
+              14,
+              dt
+            );
 
-          rig.leftArmPivot.rotation.x = THREE.MathUtils.damp(
-            rig.leftArmPivot.rotation.x,
-            THREE.MathUtils.lerp(-0.56, -0.12, rush) - armBob * 0.7,
-            14,
-            dt
-          );
-          rig.leftArmPivot.rotation.y = THREE.MathUtils.damp(
-            rig.leftArmPivot.rotation.y,
-            THREE.MathUtils.lerp(0.32, 0.1, rush),
-            14,
-            dt
-          );
-          rig.leftArmPivot.rotation.z = THREE.MathUtils.damp(
-            rig.leftArmPivot.rotation.z,
-            THREE.MathUtils.lerp(0.24, 0.16, rush),
-            14,
-            dt
-          );
+            rig.leftArmPivot.rotation.x = THREE.MathUtils.damp(
+              rig.leftArmPivot.rotation.x,
+              THREE.MathUtils.lerp(-0.56, -0.45, sprintBlend) - armBob * 0.85,
+              14,
+              dt
+            );
+            rig.leftArmPivot.rotation.y = THREE.MathUtils.damp(
+              rig.leftArmPivot.rotation.y,
+              THREE.MathUtils.lerp(0.32, 0.14, sprintBlend),
+              14,
+              dt
+            );
+            rig.leftArmPivot.rotation.z = THREE.MathUtils.damp(
+              rig.leftArmPivot.rotation.z,
+              THREE.MathUtils.lerp(0.24, 0.18, sprintBlend),
+              14,
+              dt
+            );
+
+            // Blade offset outward from hip & angled downward toward the ground with hilt forward!
+            rig.weaponAnchor.position.x = THREE.MathUtils.damp(rig.weaponAnchor.position.x, 0.01 + 0.16 * sprintBlend, 14, dt);
+            rig.weaponAnchor.rotation.x = THREE.MathUtils.damp(rig.weaponAnchor.rotation.x, -0.48 * sprintBlend, 14, dt);
+            rig.weaponAnchor.rotation.y = THREE.MathUtils.damp(rig.weaponAnchor.rotation.y, Math.PI * 0.96 * sprintBlend, 14, dt);
+            rig.weaponAnchor.rotation.z = THREE.MathUtils.damp(rig.weaponAnchor.rotation.z, -0.22 * sprintBlend, 14, dt);
+          }
+        } else {
+          rig.weaponAnchor.position.x = THREE.MathUtils.damp(rig.weaponAnchor.position.x, 0.01, 14, dt);
+          rig.weaponAnchor.rotation.set(0, 0, 0);
         }
 
         (rig.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = 0;
@@ -1463,6 +2230,10 @@ export function FreeFireArena({
         10,
         dt
       );
+      if (st.slashTimer > 0 || playerDrawTimerRef.current > 0 || dashTimerRef.current > 0) {
+        rig.weaponAnchor.position.x = 0.01;
+        rig.weaponAnchor.rotation.set(0, 0, 0);
+      }
       rig.weaponAnchor.position.z = THREE.MathUtils.damp(rig.weaponAnchor.position.z, -0.34 + st.recoil * 0.09, 18, dt);
 
       // Muzzle flash
@@ -1512,28 +2283,32 @@ export function FreeFireArena({
         camera.updateProjectionMatrix();
       }
 
-      const camHeightOffset = drivingNow
-        ? 3.85
-        : ridingNow
-          ? 3.15
-          : st.posture === 'prone'
-            ? 0.78
-            : st.posture === 'crouch'
-              ? 1.48
-              : 2.18;
-      const aimShoulderY = drivingNow
-        ? 2.45
-        : ridingNow
-          ? 2.25
-          : st.posture === 'prone'
-            ? 0.45
-            : st.posture === 'crouch'
-              ? 1.1
-              : 1.55;
+      const camHeightOffset = sailingNow
+        ? 3.1
+        : drivingNow
+          ? 3.85
+          : ridingNow
+            ? 3.15
+            : st.posture === 'prone'
+              ? 0.78
+              : st.posture === 'crouch'
+                ? 1.48
+                : 2.18;
+      const aimShoulderY = sailingNow
+        ? 1.75
+        : drivingNow
+          ? 2.45
+          : ridingNow
+            ? 2.25
+            : st.posture === 'prone'
+              ? 0.45
+              : st.posture === 'crouch'
+                ? 1.1
+                : 1.55;
 
       const sinYaw = Math.sin(st.camYaw);
       const cosYaw = Math.cos(st.camYaw);
-      const dist = activeScope.camDist + (drivingNow ? 3.8 : ridingNow ? 1.65 : 0);
+      const dist = activeScope.camDist + (sailingNow ? 2.6 : drivingNow ? 3.8 : ridingNow ? 1.65 : 0);
       const rightOff = activeScope.camRight;
 
       const desiredCamX = st.x + sinYaw * dist + cosYaw * rightOff + shakeX;
@@ -1610,6 +2385,16 @@ export function FreeFireArena({
             e.deathPoolIdx = -1;
             e.provoked = false;
             e.patrolPauseTimer = 0;
+            e.duelMode = false;
+            e.hasKatana = true;
+            e.katanaDrawn = false;
+            e.drawTimer = 0;
+            e.clashCount = 0;
+            e.fetchingKatana = false;
+            e.attackCombo = 0;
+            e.punchCombo = 0;
+            e.handKatana.visible = false;
+            e.scabbardHilt.visible = true;
             e.woundMeshes.forEach((wm) => {
               (wm.material as THREE.MeshStandardMaterial).opacity = 0;
             });
@@ -1731,7 +2516,15 @@ export function FreeFireArena({
         const hpRatio = Math.max(0.01, e.hp / e.maxHp);
         const woundSlow = hpRatio < 0.35 ? 0.62 : hpRatio < 0.6 ? 0.8 : 1.0;
 
+        // Fast realistic Samurai iaido unsheathe draw whenever provoked with a sheathed katana!
+        if (e.provoked && e.hasKatana && !e.katanaDrawn && e.drawTimer <= 0 && !e.fetchingKatana) {
+          e.drawTimer = 0.38;
+          playKatanaDraw(mutedRef.current);
+        }
+
         if (e.staggerTimer > 0) {
+          e.handKatana.rotation.y = 0;
+          e.handKatana.position.z = 0;
           // Human impact recoil & pushback when cut by katana
           e.staggerTimer = Math.max(0, e.staggerTimer - dt);
           e.x = Math.max(-WORLD_BOUND + 2, Math.min(WORLD_BOUND - 2, e.x + e.hitDirX * 3.8 * dt));
@@ -1742,66 +2535,133 @@ export function FreeFireArena({
           e.swordPivot.rotation.set(-0.25, -0.55, 0.25);
           e.leftArmPivot.rotation.set(-0.65, 0.35, 0.3);
           (e.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = 0;
+        } else if (e.drawTimer > 0) {
+          // Fast battōjutsu katana draw from left-hip saya scabbard!
+          e.drawTimer = Math.max(0, e.drawTimer - dt);
+          const dp = 1 - e.drawTimer / 0.38;
+          if (dp >= 0.4 && !e.katanaDrawn) {
+            e.katanaDrawn = true;
+            e.scabbardHilt.visible = false;
+            e.handKatana.visible = true;
+          }
+          if (dp < 0.4) {
+            e.leftArmPivot.rotation.set(-0.76, 0.38, 0.22);
+            e.swordPivot.rotation.set(-0.55, 0.92, 0.32);
+          } else {
+            const k = (dp - 0.4) / 0.6;
+            e.swordPivot.rotation.set(THREE.MathUtils.lerp(-1.1, -0.42, k), THREE.MathUtils.lerp(0.92, -0.2, k), THREE.MathUtils.lerp(0.32, 0, k));
+            e.leftArmPivot.rotation.set(THREE.MathUtils.lerp(-0.76, -0.28, k), 0.24, 0.16);
+          }
+          e.facingYaw = Math.atan2(st.x - e.x, st.z - e.z);
+          (e.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = 0;
         } else if (e.dodgeTimer > 0) {
+          // High-speed Samurai sidestep dash dodge!
           e.dodgeTimer = Math.max(0, e.dodgeTimer - dt);
-          e.x += e.dodgeDir * 10.5 * woundSlow * dt;
-          e.x = Math.max(-WORLD_BOUND + 2, Math.min(WORLD_BOUND - 2, e.x));
-          const dodgeArc = Math.sin((e.dodgeTimer / 0.36) * Math.PI);
-          e.bodyPivot.rotation.z = THREE.MathUtils.damp(e.bodyPivot.rotation.z, -e.dodgeDir * 0.4, 18, dt);
-          e.bodyPivot.position.y = dodgeArc * 0.22;
-          e.swordPivot.rotation.set(-1.1, -e.dodgeDir * 0.65, 0.35);
+          const perpX = -dirZ * e.dodgeDir;
+          const perpZ = dirX * e.dodgeDir;
+          const dashVecX = (perpX * 0.88 - dirX * 0.48) * 15.8 * woundSlow * dt;
+          const dashVecZ = (perpZ * 0.88 - dirZ * 0.48) * 15.8 * woundSlow * dt;
+          const dNext = env.resolveCollisions(e.x + dashVecX, e.z + dashVecZ, 0.45);
+          e.x = Math.max(-WORLD_BOUND + 2, Math.min(WORLD_BOUND - 2, dNext.x));
+          e.z = Math.max(-WORLD_BOUND + 2, Math.min(WORLD_BOUND - 2, dNext.z));
+          const dodgeArc = Math.sin((e.dodgeTimer / 0.24) * Math.PI);
+          e.bodyPivot.rotation.z = THREE.MathUtils.damp(e.bodyPivot.rotation.z, -e.dodgeDir * 0.52, 24, dt);
+          e.bodyPivot.position.y = dodgeArc * 0.26;
+          e.swordPivot.rotation.set(-1.15, -e.dodgeDir * 0.72, 0.4);
           (e.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = 0;
         } else if (e.attackTimer > 0) {
-          // Telegraphed human Samurai attack windup & strike!
-          e.attackTimer = Math.max(0, e.attackTimer - dt);
-          const p = 1 - e.attackTimer / 0.56;
-          if (p < 0.48) {
-            e.swordPivot.rotation.set(-1.65 - p * 0.55, 0.35, -0.2);
-            e.bodyPivot.rotation.x = THREE.MathUtils.damp(e.bodyPivot.rotation.x, -0.16, 12, dt);
-            e.upperPivot.rotation.x = THREE.MathUtils.damp(e.upperPivot.rotation.x, -0.12, 12, dt);
+          if (!e.hasKatana) {
+            // FAST SAMURAI UNARMED FIST ATTACK (alternating quick left/right punches!)
+            e.attackTimer = Math.max(0, e.attackTimer - dt);
+            const p = 1 - e.attackTimer / 0.26;
+            const punchArc = Math.sin(p * Math.PI);
+            if (e.punchCombo === 0) {
+              e.leftArmPivot.rotation.set(THREE.MathUtils.lerp(-0.9, -1.65, punchArc), 0.16, 0.18);
+              e.swordPivot.rotation.set(-0.92, -0.28, -0.16);
+              e.upperPivot.rotation.y = THREE.MathUtils.lerp(0, 0.34, punchArc);
+            } else {
+              e.swordPivot.rotation.set(THREE.MathUtils.lerp(-0.9, -1.68, punchArc), -0.18, -0.16);
+              e.leftArmPivot.rotation.set(-0.9, 0.25, 0.18);
+              e.upperPivot.rotation.y = THREE.MathUtils.lerp(0, -0.38, punchArc);
+            }
             (e.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = 0;
-            (e.visorMesh.material as THREE.MeshStandardMaterial).emissive.setHex(0x8a1c14);
-            (e.visorMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.65;
-          } else {
-            const sp = (p - 0.48) / 0.52;
-            e.swordPivot.rotation.set(-1.8 + sp * 2.75, -0.95 + sp * 2.1, 0.28);
-            e.bodyPivot.rotation.x = THREE.MathUtils.damp(e.bodyPivot.rotation.x, 0.2, 16, dt);
-            (e.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = Math.sin(sp * Math.PI) * 0.72;
-            e.slashArcMesh.rotation.z = -0.85 + sp * 1.9;
-            (e.visorMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0;
-
-            if (!e.attackDidHit && sp >= 0.25) {
+            if (!e.attackDidHit && p >= 0.42) {
               e.attackDidHit = true;
               playSamuraiSwing(mutedRef.current);
-              if (distToPlayer <= 3.35 && st.y < 1.65 && playerHpRef.current > 0) {
-                const dmg = 18;
-                const nextHp = Math.max(0, playerHpRef.current - dmg);
+              if (distToPlayer <= 2.65 && st.y < 1.55 && playerHpRef.current > 0) {
+                playPunchHit(mutedRef.current, e.punchCombo === 1);
+                const nextHp = Math.max(0, playerHpRef.current - 11);
                 playerHpRef.current = nextHp;
                 setPlayerHp(nextHp);
-                st.damageFlashTimer = 0.34;
-                st.shakeTimer = 0.24;
-                playPlayerHit(mutedRef.current);
-                blood.spawnBurst(st.x, st.y + 1.25, st.z, dirX, dirZ, 9, 0.8);
+                st.damageFlashTimer = 0.22;
+                st.shakeTimer = 0.16;
+                blood.spawnBurst(st.x, st.y + 1.35, st.z, dirX, dirZ, 3, 0.55);
+              }
+            }
+          } else {
+            e.handKatana.rotation.y = 0;
+            e.handKatana.position.z = 0;
+            // Fast 3-direction Samurai katana attack windup & strike!
+            e.attackTimer = Math.max(0, e.attackTimer - dt);
+            const p = 1 - e.attackTimer / 0.36;
+            if (p < 0.48) {
+              const u = p / 0.48;
+              if (e.attackCombo === 0) e.swordPivot.rotation.set(-1.65 - u * 0.55, 0.1, -0.15);
+              else if (e.attackCombo === 1) e.swordPivot.rotation.set(-1.2 - u * 0.4, -0.95, -0.65);
+              else e.swordPivot.rotation.set(-0.9 - u * 0.3, 0.95, 0.65);
+              e.bodyPivot.rotation.x = THREE.MathUtils.damp(e.bodyPivot.rotation.x, -0.16, 12, dt);
+              e.upperPivot.rotation.x = THREE.MathUtils.damp(e.upperPivot.rotation.x, -0.12, 12, dt);
+              (e.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = 0;
+              (e.visorMesh.material as THREE.MeshStandardMaterial).emissive.setHex(0x8a1c14);
+              (e.visorMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.65;
+            } else {
+              const sp = (p - 0.48) / 0.52;
+              if (e.attackCombo === 0) e.swordPivot.rotation.set(-2.2 + sp * 2.85, 0.15, 0.1);
+              else if (e.attackCombo === 1) e.swordPivot.rotation.set(-1.6 + sp * 1.4, -0.95 + sp * 2.05, -0.45 + sp * 0.95);
+              else e.swordPivot.rotation.set(-1.2 + sp * 0.8, 0.95 - sp * 2.05, 0.55 - sp * 1.05);
+              e.bodyPivot.rotation.x = THREE.MathUtils.damp(e.bodyPivot.rotation.x, 0.2, 16, dt);
+              (e.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = Math.sin(sp * Math.PI) * 0.72;
+              e.slashArcMesh.rotation.z = e.attackCombo === 0 ? 0.5 - sp * 1.8 : e.attackCombo === 1 ? -0.85 + sp * 1.9 : 0.85 - sp * 1.9;
+              (e.visorMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0;
 
-                if (nextHp <= 0) {
-                  setDefeatedBanner(true);
-                  window.setTimeout(() => {
-                    playerHpRef.current = 200;
-                    setPlayerHp(200);
-                    setDefeatedBanner(false);
-                    for (const sm of enemiesRef.current) {
-                      const rx = sm.x - playerStateRef.current.x;
-                      const rz = sm.z - playerStateRef.current.z;
-                      const rd = Math.hypot(rx, rz) || 1;
-                      if (rd < 9) {
-                        sm.x = Math.max(-WORLD_BOUND + 4, Math.min(WORLD_BOUND - 4, playerStateRef.current.x + (rx / rd) * 12));
-                        sm.z = Math.max(-WORLD_BOUND + 4, Math.min(WORLD_BOUND - 4, playerStateRef.current.z + (rz / rd) * 12));
+              if (!e.attackDidHit && sp >= 0.25) {
+                e.attackDidHit = true;
+                playSamuraiSwing(mutedRef.current);
+                if (distToPlayer <= 3.35 && st.y < 1.65 && playerHpRef.current > 0) {
+                  const dmg = 18;
+                  const nextHp = Math.max(0, playerHpRef.current - dmg);
+                  playerHpRef.current = nextHp;
+                  setPlayerHp(nextHp);
+                  st.damageFlashTimer = 0.34;
+                  st.shakeTimer = 0.24;
+                  playPlayerHit(mutedRef.current);
+                  blood.spawnBurst(st.x, st.y + 1.25, st.z, dirX, dirZ, 9, 0.8);
+
+                  if (nextHp <= 0) {
+                    setDefeatedBanner(true);
+                    window.setTimeout(() => {
+                      playerHpRef.current = 200;
+                      setPlayerHp(200);
+                      setDefeatedBanner(false);
+                      for (const sm of enemiesRef.current) {
+                        const rx = sm.x - playerStateRef.current.x;
+                        const rz = sm.z - playerStateRef.current.z;
+                        const rd = Math.hypot(rx, rz) || 1;
+                        if (rd < 9) {
+                          sm.x = Math.max(-WORLD_BOUND + 4, Math.min(WORLD_BOUND - 4, playerStateRef.current.x + (rx / rd) * 12));
+                          sm.z = Math.max(-WORLD_BOUND + 4, Math.min(WORLD_BOUND - 4, playerStateRef.current.z + (rz / rd) * 12));
+                        }
+                        sm.attackTimer = 0;
+                        sm.attackCooldown = 1.6;
+                        sm.provoked = false;
+                        sm.duelMode = false;
+                        sm.katanaDrawn = false;
+                        sm.drawTimer = 0;
+                        sm.handKatana.visible = false;
+                        sm.scabbardHilt.visible = true;
                       }
-                      sm.attackTimer = 0;
-                      sm.attackCooldown = 1.6;
-                      sm.provoked = false;
-                    }
-                  }, 1200);
+                    }, 1200);
+                  }
                 }
               }
             }
@@ -1809,24 +2669,87 @@ export function FreeFireArena({
           e.legLPivot.rotation.x = THREE.MathUtils.damp(e.legLPivot.rotation.x, -0.35, 12, dt);
           e.legRPivot.rotation.x = THREE.MathUtils.damp(e.legRPivot.rotation.x, 0.35, 12, dt);
         } else {
-          // Police-style Samurai AI: calm peaceful patrol until player attacks them or a nearby guard!
+          // Police-style Samurai AI: calm patrol -> draw katana -> 3-dir sword combat -> disarm fists -> Katana Shop!
           let moveX = 0;
           let moveZ = 0;
-          const chaseSpeed = (3.9 + (e.id % 3) * 0.4) * woundSlow;
+          const chaseSpeed = (5.65 + (e.id % 3) * 0.55) * woundSlow;
 
-          if (e.provoked && distToPlayer <= 44) {
-            if (distToPlayer > 2.45) {
+          if (e.provoked && !e.hasKatana && e.fetchingKatana) {
+            // Disarmed Samurai sprints right to the Tienda de Katanas to pick up a fresh blade!
+            const sx = KATANA_SHOP_POS.frontX - e.x;
+            const sz = KATANA_SHOP_POS.frontZ - e.z;
+            const sd = Math.hypot(sx, sz) || 0.001;
+            if (sd > 2.0) {
+              moveX += (sx / sd) * (chaseSpeed * 1.18);
+              moveZ += (sz / sd) * (chaseSpeed * 1.18);
+            } else {
+              // Samurai buys a real random weapon from the Armería (including rare/legendary tinted blades!)
+              const picked = SAMURAI_WEAPONS[Math.floor(Math.random() * SAMURAI_WEAPONS.length)];
+              e.handKatana.traverse((obj) => {
+                if (obj instanceof THREE.Mesh && obj.geometry instanceof THREE.BoxGeometry) {
+                  const mat = obj.material as THREE.MeshStandardMaterial;
+                  mat.color.setHex(picked.bladeColor);
+                  mat.emissive.setHex(picked.emissiveColor);
+                  mat.emissiveIntensity = picked.emissiveIntensity;
+                }
+              });
+              e.fetchingKatana = false;
+              e.hasKatana = true;
+              e.clashCount = 0;
+              e.katanaDrawn = false;
+              e.scabbardHilt.visible = true;
+              e.drawTimer = 0.62;
+              playShopPickup(mutedRef.current);
+              playKatanaDraw(mutedRef.current);
+              const sProj = _v1.set(e.x, 2.2, e.z).project(camera);
+              if (Math.hypot(e.x - st.x, e.z - st.z) < 28) {
+                spawnDamagePop(
+                  (sProj.x * 0.5 + 0.5) * 100,
+                  (-sProj.y * 0.5 + 0.5) * 100 - 4,
+                  0,
+                  true,
+                  `COMPRÓ ${picked.name.split(' ')[0].toUpperCase()}`
+                );
+              }
+            }
+          } else if (e.provoked && distToPlayer <= 44) {
+            // If disarmed & player steps away, sprint to the Katana Shop for a fresh katana!
+            if (!e.hasKatana && distToPlayer > 5.2 && Math.random() < dt * 0.55) {
+              e.fetchingKatana = true;
+            }
+            if (distToPlayer > (e.hasKatana ? 2.6 : 2.15)) {
               moveX += dirX * chaseSpeed;
               moveZ += dirZ * chaseSpeed;
-              moveX += -dirZ * e.strafeDir * 1.15 * woundSlow;
-              moveZ += dirX * e.strafeDir * 1.15 * woundSlow;
+              moveX += -dirZ * e.strafeDir * 1.9 * woundSlow;
+              moveZ += dirX * e.strafeDir * 1.9 * woundSlow;
+              // Occasional snappy dash-dodge while closing in!
+              if (distToPlayer < 6.8 && e.dodgeCooldown <= 0 && Math.random() < dt * 0.62) {
+                e.dodgeDir = Math.random() > 0.5 ? 1 : -1;
+                e.dodgeTimer = 0.24;
+                e.dodgeCooldown = 0.95;
+                spawnClashSparks(e.x, 0.35, e.z);
+              }
             } else if (e.attackCooldown <= 0 && playerHpRef.current > 0) {
-              e.attackTimer = 0.56;
-              e.attackCooldown = hpRatio < 0.4 ? 2.1 : 1.65;
+              if (e.hasKatana) {
+                e.attackCombo = ((e.attackCombo + 1) % 3) as 0 | 1 | 2;
+                e.attackTimer = 0.36;
+                e.attackCooldown = hpRatio < 0.4 ? 0.92 : 0.64;
+              } else {
+                e.punchCombo = (e.punchCombo === 0 ? 1 : 0) as 0 | 1;
+                e.attackTimer = 0.26;
+                e.attackCooldown = 0.48;
+              }
               e.attackDidHit = false;
             } else {
-              moveX += -dirZ * e.strafeDir * 2.1 * woundSlow;
-              moveZ += dirX * e.strafeDir * 2.1 * woundSlow;
+              // Fast agile footwork circling between quick strikes + sudden dodge!
+              moveX += -dirZ * e.strafeDir * 3.8 * woundSlow;
+              moveZ += dirX * e.strafeDir * 3.8 * woundSlow;
+              if (e.dodgeCooldown <= 0 && Math.random() < dt * 0.72) {
+                e.dodgeDir = Math.random() > 0.5 ? 1 : -1;
+                e.dodgeTimer = 0.24;
+                e.dodgeCooldown = 0.9;
+                spawnClashSparks(e.x, 0.35, e.z);
+              }
             }
           } else {
             // Calm guard patrol around assigned landmark with occasional watchful pauses
@@ -1880,34 +2803,61 @@ export function FreeFireArena({
             e.bodyPivot.position.y = THREE.MathUtils.damp(e.bodyPivot.position.y, 0, 12, dt);
           }
 
+          const sRun =
+            e.provoked && e.hasKatana && e.katanaDrawn && speedMag > 1.65
+              ? Math.min(1, (speedMag - 1.65) / 2.1)
+              : 0;
           const woundHunch = hpRatio < 0.35 ? 0.28 : hpRatio < 0.6 ? 0.14 : 0.04;
-          e.bodyPivot.rotation.x = THREE.MathUtils.damp(e.bodyPivot.rotation.x, e.provoked ? 0.05 : 0.0, 10, dt);
+          e.bodyPivot.rotation.x = THREE.MathUtils.damp(
+            e.bodyPivot.rotation.x,
+            e.provoked ? 0.05 + 0.18 * sRun : 0.0,
+            10,
+            dt
+          );
           e.bodyPivot.rotation.z = THREE.MathUtils.damp(
             e.bodyPivot.rotation.z,
             speedMag > 0.18 ? Math.sin(e.walkPhase) * (hpRatio < 0.35 ? 0.12 : 0.03) : 0,
             10,
             dt
           );
-          e.upperPivot.rotation.x = THREE.MathUtils.damp(e.upperPivot.rotation.x, woundHunch, 10, dt);
+          e.upperPivot.rotation.x = THREE.MathUtils.damp(e.upperPivot.rotation.x, woundHunch + 0.16 * sRun, 10, dt);
+          e.upperPivot.rotation.y = THREE.MathUtils.damp(e.upperPivot.rotation.y, 0, 10, dt);
           e.upperPivot.rotation.z = THREE.MathUtils.damp(e.upperPivot.rotation.z, 0, 10, dt);
 
-          // Calm lowered sword posture when patrolling like a guard; raised fighting guard once provoked
-          if (e.provoked) {
+          // Calm patrol stance, leaning-forward reverse-blade sprint, raised katana guard, or bare-fist guard!
+          if (e.provoked && !e.hasKatana) {
+            e.leftArmPivot.rotation.set(-0.98, 0.28, 0.2);
+            e.swordPivot.rotation.set(-0.95, -0.32, -0.18);
+            e.handKatana.rotation.y = 0;
+            e.handKatana.position.z = 0;
+          } else if (e.provoked && sRun > 0.12) {
+            // Samurai sprint: hilt facing forward (+Z), cutting edge trailing straight back (-Z)!
+            e.leftArmPivot.rotation.set(-0.46 - Math.sin(e.walkPhase) * 0.25, 0.18, 0.16);
+            e.swordPivot.rotation.set(0.32 + Math.sin(e.walkPhase) * 0.06, -0.18, -0.26);
+            e.handKatana.rotation.y = THREE.MathUtils.damp(e.handKatana.rotation.y, Math.PI * 0.96 * sRun, 14, dt);
+            e.handKatana.position.z = THREE.MathUtils.damp(e.handKatana.position.z, 0.56 * sRun, 14, dt);
+          } else if (e.provoked) {
             e.leftArmPivot.rotation.set(
               hpRatio < 0.45 ? -0.82 : -0.25 + Math.sin(e.walkPhase + Math.PI) * 0.16,
               hpRatio < 0.45 ? 0.42 : 0.22,
               hpRatio < 0.45 ? 0.28 : 0.15
             );
             e.swordPivot.rotation.set(-0.42 + Math.sin(e.walkPhase) * 0.08 + (hpRatio < 0.35 ? 0.28 : 0), -0.2, 0);
+            e.handKatana.rotation.y = THREE.MathUtils.damp(e.handKatana.rotation.y, 0, 14, dt);
+            e.handKatana.position.z = THREE.MathUtils.damp(e.handKatana.position.z, 0, 14, dt);
           } else {
             e.leftArmPivot.rotation.set(0.08, 0.12, 0.14);
             e.swordPivot.rotation.set(0.22, -0.32, -0.18);
+            e.handKatana.rotation.y = 0;
+            e.handKatana.position.z = 0;
           }
           (e.slashArcMesh.material as THREE.MeshBasicMaterial).opacity = 0;
           (e.visorMesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0;
 
-          // Smooth facing: look at player only when provoked, otherwise face calmly along patrol direction
-          if (e.provoked) {
+          // Smooth facing: look at shop when fetching blade, player when fighting, or patrol direction
+          if (e.fetchingKatana && speedMag > 0.2) {
+            e.facingYaw = Math.atan2(moveX, moveZ);
+          } else if (e.provoked) {
             e.facingYaw = Math.atan2(st.x - e.x, st.z - e.z);
           } else if (speedMag > 0.25) {
             const desired = Math.atan2(moveX, moveZ);
@@ -1955,8 +2905,14 @@ export function FreeFireArena({
           zone: getOpenWorldZone(st.x, st.z),
         });
 
-        // Update contextual proximity prompts for rideable horses, drivable carriages & house sliding doors!
-        if (mountedHorseIdRef.current === null && mountedCarriageIdRef.current === null) {
+        // Update contextual proximity prompts for horses, carriages, boats & house sliding doors!
+        if (mountedHorseIdRef.current === null && mountedCarriageIdRef.current === null && mountedBoatIdRef.current === null) {
+          const nearB = worldLife.findNearestBoat(st.x, st.z, 5.6);
+          const nextBId = nearB ? nearB.id : null;
+          if (nextBId !== nearbyBoatIdRef.current) {
+            nearbyBoatIdRef.current = nextBId;
+            setNearbyBoatId(nextBId);
+          }
           const nearH = worldLife.findNearestMountableHorse(st.x, st.z, 4.4);
           const nextHId = nearH ? nearH.id : null;
           if (nextHId !== nearbyHorseIdRef.current) {
@@ -1970,6 +2926,10 @@ export function FreeFireArena({
             setNearbyCarriageId(nextCId);
           }
         } else {
+          if (nearbyBoatIdRef.current !== null) {
+            nearbyBoatIdRef.current = null;
+            setNearbyBoatId(null);
+          }
           if (nearbyHorseIdRef.current !== null) {
             nearbyHorseIdRef.current = null;
             setNearbyHorseId(null);
@@ -1993,6 +2953,116 @@ export function FreeFireArena({
         if (bestDoor !== prevD || (bestDoor && prevD && bestDoor.open !== prevD.open)) {
           nearbyDoorRef.current = bestDoor;
           setNearbyDoorState(bestDoor ? { id: bestDoor.id, open: bestDoor.open } : null);
+        }
+
+        // Check proximity to Tienda de Katanas (front counter at x=8.3, z=-2.0)
+        const nearShopNow = Math.hypot(st.x - KATANA_SHOP_POS.frontX, st.z - KATANA_SHOP_POS.frontZ) <= 6.2;
+        if (nearShopNow !== nearbyShopRef.current) {
+          nearbyShopRef.current = nearShopNow;
+          setNearbyShop(nearShopNow);
+        }
+
+        // Check active duel status -> automatically release villager spectator ring when duel finishes!
+        const anySamuraiDuel = enemies.some((en) => en.lifeState === 'alive' && en.provoked && en.duelMode);
+        const anyVillDuel = worldLife.hasActiveDuelVillager();
+        if (duelSpectateActiveRef.current && !anySamuraiDuel && !anyVillDuel) {
+          duelSpectateActiveRef.current = false;
+          worldLife.setDuelSpectators(false);
+        }
+
+        // Proactively allow calm Samurais AND villagers to CHALLENGE the player (with Aceptar / Rechazar)!
+        if (challengeCooldownRef.current > 0) {
+          challengeCooldownRef.current = Math.max(0, challengeCooldownRef.current - dt);
+        }
+        const canReceiveChallenge =
+          !shopOpenRef.current &&
+          !anySamuraiDuel &&
+          !anyVillDuel &&
+          mountedHorseIdRef.current === null &&
+          mountedCarriageIdRef.current === null &&
+          mountedBoatIdRef.current === null &&
+          !enemies.some((en) => en.lifeState === 'alive' && en.provoked);
+
+        if (incomingChallengeRef.current) {
+          const ch = incomingChallengeRef.current;
+          let stillValid = canReceiveChallenge;
+          if (ch.kind === 'samurai') {
+            const en = enemies.find((item) => item.id === ch.id);
+            if (!en || en.lifeState !== 'alive' || en.provoked || Math.hypot(en.x - st.x, en.z - st.z) > 12.5) {
+              stillValid = false;
+            }
+          } else {
+            const nearStill = worldLife.findNearestDuelableVillager(st.x, st.z, 12.5);
+            if (!nearStill || nearStill.id !== ch.id) {
+              stillValid = false;
+            }
+          }
+          if (!stillValid) {
+            incomingChallengeRef.current = null;
+            setIncomingChallenge(null);
+            challengeCooldownRef.current = Math.max(challengeCooldownRef.current, 6);
+          }
+        } else if (canReceiveChallenge && challengeCooldownRef.current <= 0) {
+          let chSamurai: { id: number; dist: number } | null = null;
+          for (const en of enemies) {
+            if (en.lifeState !== 'alive' || en.provoked) continue;
+            const d = Math.hypot(en.x - st.x, en.z - st.z);
+            if (d <= 7.6 && (!chSamurai || d < chSamurai.dist)) {
+              chSamurai = { id: en.id, dist: d };
+            }
+          }
+          const chVill = worldLife.findNearestDuelableVillager(st.x, st.z, 7.6);
+          if (chSamurai && (!chVill || chSamurai.dist <= chVill.dist)) {
+            const ch = {
+              kind: 'samurai' as const,
+              id: chSamurai.id,
+              label: '¡Un Samurái te reta a un duelo limpio, solo katana!',
+            };
+            incomingChallengeRef.current = ch;
+            setIncomingChallenge(ch);
+            playTap(mutedRef.current);
+          } else if (chVill) {
+            const ch = {
+              kind: 'villager' as const,
+              id: chVill.id,
+              label: chVill.isFisherman
+                ? '¡Un Pescador te reta a un duelo limpio, solo katana!'
+                : '¡Un Aldeano te reta a un duelo limpio, solo katana!',
+            };
+            incomingChallengeRef.current = ch;
+            setIncomingChallenge(ch);
+            playTap(mutedRef.current);
+          }
+        }
+
+        // Check proximity to nearest calm Samurai OR villager/fisherman for a clean katana duel!
+        if (!incomingChallengeRef.current && mountedHorseIdRef.current === null && mountedCarriageIdRef.current === null && mountedBoatIdRef.current === null) {
+          let bestSamurai: { id: number; dist: number } | null = null;
+          for (const en of enemies) {
+            if (en.lifeState !== 'alive' || en.provoked) continue;
+            const d = Math.hypot(en.x - st.x, en.z - st.z);
+            if (d <= 5.5 && (!bestSamurai || d < bestSamurai.dist)) {
+              bestSamurai = { id: en.id, dist: d };
+            }
+          }
+          const nearVill = worldLife.findNearestDuelableVillager(st.x, st.z, 5.5);
+          let nextTarget: { kind: 'samurai' | 'villager'; id: number } | null = null;
+          let nextLabel: string | null = null;
+          if (bestSamurai && (!nearVill || bestSamurai.dist <= nearVill.dist)) {
+            nextTarget = { kind: 'samurai', id: bestSamurai.id };
+            nextLabel = 'Te reto a un combate limpio, solo katana';
+          } else if (nearVill) {
+            nextTarget = { kind: 'villager', id: nearVill.id };
+            nextLabel = 'Te reto a un combate limpio, solo katana';
+          }
+          const prevT = nearbyDuelTargetRef.current;
+          if (nextTarget?.kind !== prevT?.kind || nextTarget?.id !== prevT?.id) {
+            nearbyDuelTargetRef.current = nextTarget;
+            setNearbyDuelLabel(nextLabel);
+          }
+        } else if (nearbyDuelTargetRef.current !== null) {
+          nearbyDuelTargetRef.current = null;
+          setNearbyDuelLabel(null);
         }
 
         // Update optional real-time movement coaching tip only when active and changed
@@ -2052,6 +3122,23 @@ export function FreeFireArena({
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       resizeObserver.disconnect();
+      for (const db of droppedBlades) scene.remove(db.group);
+      for (const sp of sparks) scene.remove(sp.mesh);
+      for (const sw of shockwaves) {
+        scene.remove(sw.ring);
+        sw.ring.geometry.dispose();
+        (sw.ring.material as THREE.Material).dispose();
+        if (sw.pillar) {
+          scene.remove(sw.pillar);
+          sw.pillar.geometry.dispose();
+          (sw.pillar.material as THREE.Material).dispose();
+        }
+      }
+      dropSteelMat.dispose();
+      dropGoldMat.dispose();
+      dropGripMat.dispose();
+      sparkGeo.dispose();
+      sparkMat.dispose();
       worldLife.dispose();
       blood.dispose();
       env.dispose();
@@ -2078,6 +3165,12 @@ export function FreeFireArena({
       else if (key === 'z' && !e.repeat) syncPosture(playerStateRef.current.posture === 'prone' ? 'stand' : 'prone');
       else if (key === 'e' && !e.repeat) toggleMountHorse();
       else if (key === 'f' && !e.repeat) toggleNearbyDoor();
+      else if (key === 'r' && !e.repeat) triggerCleanKatanaDuel();
+      else if (key === 'n' && !e.repeat) declineIncomingChallenge();
+      else if (key === 'q' && !e.repeat) togglePlayerWeaponMode();
+      else if (key === 'b' && !e.repeat) buyKatanaFromShop();
+      else if (key === 'x' && !e.repeat) triggerSamuraiDashSlam();
+      else if (key === 'v' && !e.repeat) triggerElementalPower();
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
@@ -2111,7 +3204,7 @@ export function FreeFireArena({
       stopAutoFire();
       if (reloadTimeoutRef.current) window.clearTimeout(reloadTimeoutRef.current);
     };
-  }, [onChangeWeapon, startReload, stopAutoFire, syncPosture, toggleMountHorse, toggleNearbyDoor, triggerJump]);
+  }, [buyKatanaFromShop, declineIncomingChallenge, onChangeWeapon, startReload, stopAutoFire, syncPosture, toggleMountHorse, toggleNearbyDoor, togglePlayerWeaponMode, triggerCleanKatanaDuel, triggerElementalPower, triggerJump, triggerSamuraiDashSlam]);
 
   // Drag-to-aim camera control directly multiplied by active sensitivity + DPI
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -2359,16 +3452,41 @@ export function FreeFireArena({
     nearbyHorseIdRef.current = null;
     mountedCarriageIdRef.current = null;
     nearbyCarriageIdRef.current = null;
+    mountedBoatIdRef.current = null;
+    nearbyBoatIdRef.current = null;
     setIsMounted(false);
     setNearbyHorseId(null);
     setIsDrivingCarriage(false);
     setNearbyCarriageId(null);
+    setIsSailingBoat(false);
+    setNearbyBoatId(null);
     envDoorsRef.current.forEach((d) => {
       d.open = false;
       d.slideProgress = 0;
       d.doorMesh.position.x = 0;
     });
     setNearbyDoorState(null);
+    nearbyDuelTargetRef.current = null;
+    setNearbyDuelLabel(null);
+    incomingChallengeRef.current = null;
+    setIncomingChallenge(null);
+    challengeCooldownRef.current = 6.0;
+    duelSpectateActiveRef.current = false;
+    setDuelBanner(null);
+    playerDrawTimerRef.current = 0;
+    playerHasKatanaRef.current = true;
+    setPlayerHasKatana(true);
+    playerWeaponModeRef.current = 'katana';
+    setPlayerWeaponMode('katana');
+    playerKatanaClashesRef.current = 0;
+    setPlayerKatanaClashes(0);
+    dashTimerRef.current = 0;
+    dashDidExplodeRef.current = false;
+    dashCooldownRef.current = 0;
+    powerCooldownRef.current = 0;
+    setDashReady(true);
+    setPowerReady(true);
+    setShopOpen(false);
     worldLifeRef.current?.reset();
     bloodRef.current?.reset();
     enemiesRef.current.forEach((e, i) => {
@@ -2384,6 +3502,16 @@ export function FreeFireArena({
       e.respawnTimer = 0;
       e.provoked = false;
       e.patrolPauseTimer = 0;
+      e.duelMode = false;
+      e.hasKatana = true;
+      e.katanaDrawn = false;
+      e.drawTimer = 0;
+      e.clashCount = 0;
+      e.fetchingKatana = false;
+      e.attackCombo = 0;
+      e.punchCombo = 0;
+      e.handKatana.visible = false;
+      e.scabbardHilt.visible = true;
       e.woundMeshes.forEach((wm) => {
         (wm.material as THREE.MeshStandardMaterial).opacity = 0;
       });
@@ -2494,6 +3622,378 @@ export function FreeFireArena({
           </div>
         ) : null}
 
+        {/* Brief Duel / Disarm / Shop Banner */}
+        {duelBanner && !defeatedBanner ? (
+          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-30 pointer-events-none px-5 py-2 rounded-xl bg-[#220B0F]/95 border-2 border-[#D4A353] text-center shadow-2xl">
+            <p className="text-xs sm:text-sm font-bold tracking-wide text-[#FDE68A] whitespace-nowrap">{duelBanner}</p>
+          </div>
+        ) : null}
+
+        {/* Incoming Samurai / Villager Duel Challenge Card (Aceptar / Rechazar) */}
+        {incomingChallenge && !shopOpen && !defeatedBanner ? (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            onPointerUp={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            className="absolute top-16 left-1/2 -translate-x-1/2 z-40 w-[92%] max-w-md rounded-2xl border-2 border-[#D4A353] bg-[#1F0B0E]/95 px-4 py-3 shadow-2xl shadow-black/90"
+          >
+            <div className="flex items-center gap-2 mb-1.5">
+              <Swords className="h-4 w-4 text-[#FDE047] shrink-0" />
+              <p className="text-xs sm:text-sm font-extrabold text-[#FEF3C7] leading-snug">
+                {incomingChallenge.label}
+              </p>
+            </div>
+            <p className="text-[11px] text-[#FCA5A5] mb-3">
+              Si aceptas, los aldeanos vendrán a ver el duelo.
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={acceptIncomingChallenge}
+                className="flex-1 flex items-center justify-center gap-1.5 rounded-xl border border-[#F59E0B] bg-[#8C1D18] hover:bg-[#A6251F] py-2 text-xs sm:text-sm font-extrabold text-[#FEF3C7] transition-colors cursor-pointer"
+              >
+                <Check className="h-4 w-4" />
+                Aceptar (R)
+              </button>
+              <button
+                type="button"
+                onClick={declineIncomingChallenge}
+                className="flex-1 flex items-center justify-center gap-1.5 rounded-xl border border-[#6B4248] bg-[#2D1418] hover:bg-[#3F1C22] py-2 text-xs sm:text-sm font-extrabold text-[#E5C9C9] transition-colors cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+                Rechazar (N)
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {/* Armería Samurái Interactive Modal (NO backdrop-blur over WebGL) */}
+        {shopOpen ? (() => {
+          const selectedWeapon =
+            SAMURAI_WEAPONS.find((item) => item.id === selectedShopWeaponId) ?? SAMURAI_WEAPONS[0];
+          const selectedPower =
+            ELEMENTAL_POWERS.find((item) => item.id === selectedShopPowerId) ?? ELEMENTAL_POWERS[0];
+          const rarityClass = (rarity: string) =>
+            rarity === 'Legendaria'
+              ? 'border-[#F59E0B] text-[#FDE047] bg-[#451A03]/85'
+              : rarity === 'Épica'
+                ? 'border-[#F87171] text-[#FECACA] bg-[#450A0A]/85'
+                : rarity === 'Rara'
+                  ? 'border-[#38BDF8] text-[#BAE6FD] bg-[#082F49]/85'
+                  : 'border-[#78716C] text-[#E7E5E4] bg-[#292524]/85';
+
+          return (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              onPointerUp={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              className="absolute inset-0 z-50 flex items-center justify-center bg-black/70 p-2 sm:p-4"
+            >
+              <div className="relative flex flex-col w-full max-w-3xl max-h-[90%] rounded-2xl border-2 border-[#D4A353]/80 bg-[#190A0D] shadow-2xl shadow-black/90 overflow-hidden">
+                {/* Shop Header */}
+                <div className="flex items-center justify-between px-4 py-3 border-b border-[#4A2026] bg-[#260D12]">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#D4A353]/70 bg-[#3B151B]">
+                      <Store className="h-5 w-5 text-[#FDE047]" />
+                    </div>
+                    <div className="min-w-0">
+                      <h2 className="text-sm sm:text-base font-extrabold tracking-wide text-[#FEF3C7] truncate">
+                        ARMERÍA SAMURÁI
+                      </h2>
+                      <p className="text-[11px] text-[#FCA5A5] truncate">
+                        Armas legendarias y poderes elementales
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-1.5 rounded-lg border border-[#F59E0B]/70 bg-[#351D05] px-2.5 py-1">
+                      <Coins className="h-3.5 w-3.5 text-[#FACC15]" />
+                      <span className="text-xs font-extrabold text-[#FDE047]">∞ Ryō</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShopOpen(false)}
+                      aria-label="Cerrar Armería"
+                      className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#5B2730] bg-[#2E1117] text-[#FDE68A] hover:bg-[#4A1C25] transition-colors cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Shop Tabs */}
+                <div className="flex gap-2 px-4 pt-3 pb-2 border-b border-[#3A171D] bg-[#1D0B0E]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTap(muted);
+                      setShopTab('armas');
+                    }}
+                    className={`flex items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                      shopTab === 'armas'
+                        ? 'border-[#D4A353] bg-[#451A1C] text-[#FDE68A]'
+                        : 'border-[#3E1A20] bg-[#240D11] text-[#D6C3C6] hover:bg-[#321218]'
+                    }`}
+                  >
+                    <Swords className="h-3.5 w-3.5" />
+                    Armas ({SAMURAI_WEAPONS.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTap(muted);
+                      setShopTab('poderes');
+                    }}
+                    className={`flex items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                      shopTab === 'poderes'
+                        ? 'border-[#D4A353] bg-[#451A1C] text-[#FDE68A]'
+                        : 'border-[#3E1A20] bg-[#240D11] text-[#D6C3C6] hover:bg-[#321218]'
+                    }`}
+                  >
+                    <Zap className="h-3.5 w-3.5" />
+                    Poderes ({ELEMENTAL_POWERS.length})
+                  </button>
+                </div>
+
+                {/* Shop Body */}
+                <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 grid grid-cols-1 md:grid-cols-12 gap-3">
+                  {shopTab === 'armas' ? (
+                    <>
+                      {/* Weapons Grid */}
+                      <div className="md:col-span-7 grid grid-cols-2 sm:grid-cols-3 gap-2 content-start">
+                        {SAMURAI_WEAPONS.map((item) => {
+                          const isSelected = selectedWeapon.id === item.id;
+                          const isEquipped = equippedWeapon.id === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                playTap(muted);
+                                setSelectedShopWeaponId(item.id);
+                              }}
+                              className={`flex flex-col items-start justify-between rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'border-[#FACC15] bg-[#3B1719]'
+                                  : 'border-[#401D22] bg-[#220C10] hover:border-[#8C4D3B] hover:bg-[#2C1116]'
+                              }`}
+                            >
+                              <div className="w-full flex items-center justify-between gap-1 mb-1">
+                                <span
+                                  className="h-2.5 w-2.5 rounded-full shrink-0 border border-white/30"
+                                  style={{
+                                    backgroundColor: `#${(item.emissiveIntensity > 0.25 ? item.emissiveColor : item.bladeColor).toString(16).padStart(6, '0')}`,
+                                  }}
+                                />
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[9px] font-bold border ${rarityClass(item.rarity)}`}
+                                >
+                                  {item.rarity}
+                                </span>
+                              </div>
+                              <p className="text-[11px] font-bold text-[#FEF3C7] leading-tight line-clamp-2">
+                                {item.name}
+                              </p>
+                              <div className="w-full flex items-center justify-between mt-1.5 pt-1 border-t border-white/10">
+                                <span className="text-[10px] font-bold text-[#FDE047] tabular-nums">
+                                  {formatRyo(item.price)}
+                                </span>
+                                {isEquipped ? (
+                                  <Check className="h-3 w-3 text-emerald-400 shrink-0" />
+                                ) : null}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Selected Weapon Inspector */}
+                      <div className="md:col-span-5 flex flex-col justify-between rounded-xl border border-[#5E2B2A] bg-[#230D11] p-3.5">
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-2">
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold border ${rarityClass(selectedWeapon.rarity)}`}
+                            >
+                              {selectedWeapon.rarity.toUpperCase()}
+                            </span>
+                            {equippedWeapon.id === selectedWeapon.id ? (
+                              <span className="text-[10px] font-bold text-emerald-400">EQUIPADA</span>
+                            ) : null}
+                          </div>
+                          <h3 className="text-base font-extrabold text-[#FEF3C7] leading-tight">
+                            {selectedWeapon.name}
+                          </h3>
+                          <p className="text-xs text-[#E5C9C9] mt-1">{selectedWeapon.description}</p>
+
+                          {/* Verified Weapon Stats */}
+                          <div className="grid grid-cols-2 gap-2 mt-3">
+                            <div className="rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5">
+                              <p className="text-[10px] text-[#C9A8AA]">Daño cuerpo</p>
+                              <p className="text-sm font-extrabold text-white tabular-nums">
+                                {selectedWeapon.bodyDamage}
+                              </p>
+                            </div>
+                            <div className="rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5">
+                              <p className="text-[10px] text-[#C9A8AA]">Daño crítico</p>
+                              <p className="text-sm font-extrabold text-[#FCA5A5] tabular-nums">
+                                {selectedWeapon.headDamage}
+                              </p>
+                            </div>
+                            <div className="rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5">
+                              <p className="text-[10px] text-[#C9A8AA]">Alcance</p>
+                              <p className="text-sm font-extrabold text-[#BAE6FD] tabular-nums">
+                                {selectedWeapon.range.toFixed(1)} m
+                              </p>
+                            </div>
+                            <div className="rounded-lg border border-white/10 bg-black/35 px-2.5 py-1.5">
+                              <p className="text-[10px] text-[#C9A8AA]">Choques</p>
+                              <p className="text-sm font-extrabold text-[#FDE68A] tabular-nums">
+                                {selectedWeapon.maxClashes}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="mt-4 pt-3 border-t border-white/10">
+                          <div className="flex items-center justify-between mb-2">
+                            <span className="text-xs text-[#D6B8B8]">Precio verificado</span>
+                            <span className="text-base font-extrabold text-[#FDE047] tabular-nums">
+                              {formatRyo(selectedWeapon.price)}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => purchaseShopWeapon(selectedWeapon)}
+                            className="w-full flex items-center justify-center gap-2 rounded-xl border border-[#F59E0B] bg-[#8C1D18] hover:bg-[#A6251F] py-2.5 text-xs sm:text-sm font-extrabold text-[#FEF3C7] transition-colors cursor-pointer"
+                          >
+                            <Swords className="h-4 w-4" />
+                            {equippedWeapon.id === selectedWeapon.id
+                              ? 'Obtenida · Volver a equipar'
+                              : selectedWeapon.id.startsWith('katana')
+                                ? 'Comprar la katana y obtener'
+                                : 'Comprar y obtener'}
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      {/* Elemental Powers Grid */}
+                      <div className="md:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-2 content-start">
+                        {ELEMENTAL_POWERS.map((power) => {
+                          const isSelected = selectedPower.id === power.id;
+                          const isEquipped = equippedPower === power.id;
+                          return (
+                            <button
+                              key={power.id}
+                              type="button"
+                              onClick={() => {
+                                playTap(muted);
+                                setSelectedShopPowerId(power.id);
+                              }}
+                              className={`flex flex-col items-start justify-between rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'border-[#FACC15] bg-[#3B1719]'
+                                  : 'border-[#401D22] bg-[#220C10] hover:border-[#8C4D3B] hover:bg-[#2C1116]'
+                              }`}
+                            >
+                              <div className="w-full flex items-center justify-between gap-2 mb-1">
+                                <span
+                                  className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-white/25"
+                                  style={{ backgroundColor: `${power.hex}33`, color: power.hex }}
+                                >
+                                  <Flame className="h-3.5 w-3.5" />
+                                </span>
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[9px] font-bold border ${rarityClass(power.rarity)}`}
+                                >
+                                  {power.rarity}
+                                </span>
+                              </div>
+                              <p className="text-xs font-extrabold text-[#FEF3C7]">{power.name}</p>
+                              <p className="text-[10px] text-[#D6B8B8] mt-0.5 line-clamp-2">
+                                {power.description}
+                              </p>
+                              <div className="w-full flex items-center justify-between mt-2 pt-1.5 border-t border-white/10">
+                                <span className="text-[11px] font-bold text-[#FDE047] tabular-nums">
+                                  {formatRyo(power.price)}
+                                </span>
+                                {isEquipped ? (
+                                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                                ) : null}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Selected Power Inspector */}
+                      <div className="md:col-span-5 flex flex-col justify-between rounded-xl border border-[#5E2B2A] bg-[#230D11] p-3.5">
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-2">
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold border ${rarityClass(selectedPower.rarity)}`}
+                            >
+                              {selectedPower.rarity.toUpperCase()}
+                            </span>
+                            {equippedPower === selectedPower.id ? (
+                              <span className="text-[10px] font-bold text-emerald-400">EQUIPADO (V)</span>
+                            ) : null}
+                          </div>
+                          <h3 className="text-base font-extrabold text-[#FEF3C7] leading-tight">
+                            {selectedPower.name}
+                          </h3>
+                          <p className="text-xs text-[#E5C9C9] mt-1">{selectedPower.description}</p>
+
+                          <div className="grid grid-cols-3 gap-2 mt-3">
+                            <div className="rounded-lg border border-white/10 bg-black/35 px-2 py-1.5">
+                              <p className="text-[10px] text-[#C9A8AA]">Daño</p>
+                              <p className="text-sm font-extrabold text-[#FCA5A5] tabular-nums">
+                                {selectedPower.damage}
+                              </p>
+                            </div>
+                            <div className="rounded-lg border border-white/10 bg-black/35 px-2 py-1.5">
+                              <p className="text-[10px] text-[#C9A8AA]">Radio</p>
+                              <p className="text-sm font-extrabold text-[#BAE6FD] tabular-nums">
+                                {selectedPower.radius.toFixed(1)} m
+                              </p>
+                            </div>
+                            <div className="rounded-lg border border-white/10 bg-black/35 px-2 py-1.5">
+                              <p className="text-[10px] text-[#C9A8AA]">Recarga</p>
+                              <p className="text-sm font-extrabold text-[#FDE68A] tabular-nums">
+                                {selectedPower.cooldownSec.toFixed(1)}s
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="mt-4 pt-3 border-t border-white/10">
+                          <div className="flex items-center justify-between mb-2">
+                            <span className="text-xs text-[#D6B8B8]">Precio verificado</span>
+                            <span className="text-base font-extrabold text-[#FDE047] tabular-nums">
+                              {formatRyo(selectedPower.price)}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => purchaseShopPower(selectedPower.id)}
+                            className="w-full flex items-center justify-center gap-2 rounded-xl border border-[#F59E0B] bg-[#8C1D18] hover:bg-[#A6251F] py-2.5 text-xs sm:text-sm font-extrabold text-[#FEF3C7] transition-colors cursor-pointer"
+                          >
+                            <Zap className="h-4 w-4" />
+                            {equippedPower === selectedPower.id
+                              ? 'Obtenido · Equipado (V)'
+                              : 'Comprar y obtener (V)'}
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })() : null}
+
         {/* Center Crosshair (Fixed in middle, Free Fire over-the-shoulder aim) */}
         <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none z-10">
           {scope === 'redDot' ? (
@@ -2597,8 +4097,13 @@ export function FreeFireArena({
           className="absolute top-3 right-3 z-20 flex flex-col items-end gap-2"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <div className="flex items-center gap-2 bg-black/75 border border-[#3E2429] rounded-xl px-3.5 py-1.5 text-xs font-mono tabular-nums text-white">
+          <div className="flex items-center gap-3 bg-black/75 border border-[#3E2429] rounded-xl px-3.5 py-1.5 text-xs font-mono tabular-nums text-white">
             <span>Bajas <strong className="text-[#F87171]">{eliminations}</strong></span>
+            <span className="h-3 w-px bg-[#4A2B31]" />
+            <span className="flex items-center gap-1 text-[#FDE68A]" title="Dinero infinito">
+              <Coins className="h-3.5 w-3.5 text-[#F59E0B]" />
+              <strong>∞</strong> Ryō
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -2962,13 +4467,39 @@ export function FreeFireArena({
           ) : null}
         </div>
 
-        {/* CONTEXTUAL ACTION PROMPTS: Montar/Bajar Caballo o Carruaje (E) & Abrir/Cerrar Puerta (F) */}
-        {!hudEditMode && (isMounted || isDrivingCarriage || nearbyHorseId !== null || nearbyCarriageId !== null || nearbyDoorState !== null) ? (
+        {/* CONTEXTUAL ACTION PROMPTS: Caballo, Carruaje, Barco (E), Puerta (F), Duelo (R) & Tienda de Katanas (B) */}
+        {!hudEditMode && (isSailingBoat || isMounted || isDrivingCarriage || nearbyBoatId !== null || nearbyHorseId !== null || nearbyCarriageId !== null || nearbyDoorState !== null || nearbyDuelLabel !== null || nearbyShop) ? (
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="absolute bottom-24 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2.5"
+            className="absolute bottom-24 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center justify-center gap-2 max-w-[92vw]"
           >
-            {isDrivingCarriage || isMounted || nearbyHorseId !== null || nearbyCarriageId !== null ? (
+            {nearbyDuelLabel !== null ? (
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  triggerCleanKatanaDuel();
+                }}
+                className="h-11 px-4 rounded-xl bg-[#450A0A]/95 hover:bg-[#7F1D1D] border-2 border-[#D4A353] text-[#FEF3C7] text-xs font-bold flex items-center gap-2 shadow-xl whitespace-nowrap"
+              >
+                <Swords className="h-4 w-4 text-[#FBBF24]" />
+                <span>{nearbyDuelLabel}</span>
+              </button>
+            ) : null}
+            {nearbyShop ? (
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  buyKatanaFromShop();
+                }}
+                className="h-11 px-4 rounded-xl bg-[#422006]/95 hover:bg-[#713F12] border-2 border-[#FBBF24] text-[#FEF3C7] text-xs font-bold flex items-center gap-2 shadow-xl whitespace-nowrap"
+              >
+                <Store className="h-4 w-4 text-[#FBBF24]" />
+                <span>Abrir Armería · ∞ Ryō (B)</span>
+              </button>
+            ) : null}
+            {isSailingBoat || isDrivingCarriage || isMounted || nearbyBoatId !== null || nearbyHorseId !== null || nearbyCarriageId !== null ? (
               <button
                 type="button"
                 onPointerDown={(e) => {
@@ -2978,13 +4509,17 @@ export function FreeFireArena({
                 className="h-11 px-4 rounded-xl bg-[#7C2D12]/95 hover:bg-[#9A3412] border-2 border-[#FDBA74] text-white text-xs font-bold flex items-center gap-2 shadow-xl whitespace-nowrap"
               >
                 <span>
-                  {isDrivingCarriage
-                    ? 'Bajar del carruaje (E)'
-                    : isMounted
-                      ? 'Bajar del caballo (E)'
-                      : nearbyHorseId !== null
-                        ? 'Montar caballo (E)'
-                        : 'Montar carruaje (E)'}
+                  {isSailingBoat
+                    ? 'Bajar del barco (E)'
+                    : isDrivingCarriage
+                      ? 'Bajar del carruaje (E)'
+                      : isMounted
+                        ? 'Bajar del caballo (E)'
+                        : nearbyBoatId !== null
+                          ? 'Subir al barco (E)'
+                          : nearbyHorseId !== null
+                            ? 'Montar caballo (E)'
+                            : 'Montar carruaje (E)'}
                 </span>
               </button>
             ) : null}
@@ -3004,7 +4539,7 @@ export function FreeFireArena({
           </div>
         ) : null}
 
-        {/* MOVABLE: HP Bar + Weapon Slots */}
+        {/* MOVABLE: HP Bar + Katana / Puños toggle */}
         <div
           onPointerDown={(e) => {
             if (hudEditMode) handleHudDragStart('statusBar', e);
@@ -3026,9 +4561,74 @@ export function FreeFireArena({
               : ''
           }`}
         >
-          <div className="flex items-center gap-2 bg-[#2C0F14]/90 border border-[#DC2626] rounded-lg px-3 py-1 text-white pointer-events-none">
-            <Swords className="h-3.5 w-3.5 text-[#EF4444]" />
-            <span className="text-[11px] font-semibold">Katana</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                togglePlayerWeaponMode();
+              }}
+              className={`flex items-center gap-1.5 rounded-lg px-3 py-1 border text-[11px] font-semibold transition-colors ${
+                playerWeaponMode === 'katana' && playerHasKatana
+                  ? 'bg-[#2C0F14]/90 border-[#DC2626] text-white'
+                  : 'bg-[#1F2937]/90 border-[#F59E0B] text-[#FDE68A]'
+              }`}
+              title="Cambiar entre Katana y Puños (Q)"
+            >
+              {playerWeaponMode === 'katana' && playerHasKatana ? (
+                <>
+                  <Swords className="h-3.5 w-3.5 text-[#EF4444]" />
+                  <span>
+                    {equippedWeapon.name}{' '}
+                    {playerKatanaClashes > 0
+                      ? `(${Math.max(0, equippedWeapon.maxClashes - playerKatanaClashes)}/${equippedWeapon.maxClashes})`
+                      : ''}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Hand className="h-3.5 w-3.5 text-[#FBBF24]" />
+                  <span>{playerHasKatana ? 'Puños' : 'Puños (ve a Armería)'}</span>
+                </>
+              )}
+              <span className="text-[9px] font-mono opacity-75 ml-0.5">Q</span>
+            </button>
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                triggerSamuraiDashSlam();
+              }}
+              className={`flex items-center gap-1 rounded-lg px-2.5 py-1 border text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                dashReady
+                  ? 'bg-[#7F1D1D]/90 hover:bg-[#991B1B] border-[#F87171] text-white'
+                  : 'bg-black/60 border-[#45282E] text-[#8E8184]'
+              }`}
+              title="Correr rápido y explotar el suelo (X)"
+            >
+              <Zap className="h-3.5 w-3.5 text-[#FDE047]" />
+              <span>Corte Rápido</span>
+              <span className="text-[9px] font-mono opacity-75">X</span>
+            </button>
+            {equippedPower ? (
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  triggerElementalPower();
+                }}
+                className={`flex items-center gap-1 rounded-lg px-2.5 py-1 border text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                  powerReady
+                    ? 'bg-[#1E1B4B]/90 hover:bg-[#312E81] border-[#FBBF24] text-[#FEF3C7]'
+                    : 'bg-black/60 border-[#45282E] text-[#8E8184]'
+                }`}
+                title="Activar poder comprado (V)"
+              >
+                <Flame className="h-3.5 w-3.5 text-[#FB923C]" />
+                <span>{getElementalPower(equippedPower).name.split(' ')[0]}</span>
+                <span className="text-[9px] font-mono opacity-75">V</span>
+              </button>
+            ) : null}
           </div>
 
           <div className="w-48 sm:w-64 bg-black/75 border border-[#3E2429] rounded-full h-4 p-0.5 flex items-center relative overflow-hidden pointer-events-none">

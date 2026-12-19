@@ -9,6 +9,7 @@ import {
   createTsukaWrapTexture,
   createWovenFabricTextures,
 } from './proceduralTextures';
+import { SamuraiWeaponItem } from '../data/samuraiShop';
 
 export interface VexCharacterRig {
   root: THREE.Group;
@@ -32,6 +33,8 @@ export interface VexCharacterRig {
   auraRing: THREE.Mesh;
   applySkin: (skin: CharacterSkinId) => void;
   setWeapon: (weapon: WeaponId, lastGunId?: Exclude<WeaponId, 'katana'>) => void;
+  setCustomWeapon: (item: SamuraiWeaponItem) => void;
+  updateCombatFlames: (intensity: number, dt: number, now: number) => void;
   updateBlood: (dt: number) => void;
   dispose: () => void;
 }
@@ -897,10 +900,16 @@ export function buildVexCharacter(
   headMesh.castShadow = true;
   headMesh.receiveShadow = true;
 
-  // Sculpted human nose bridge & tip
-  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.044, 0.032), skinMat);
-  nose.position.set(0, 0.055, -0.104);
-  nose.rotation.x = 0.28;
+  // Sculpted tapered human nose bridge & rounded tip (no boxy block!)
+  const noseBridge = new THREE.Mesh(new THREE.ConeGeometry(0.017, 0.052, 8), skinMat);
+  noseBridge.scale.set(0.85, 1.0, 1.25);
+  noseBridge.position.set(0, 0.054, -0.104);
+  noseBridge.rotation.x = -0.34;
+  const noseTip = new THREE.Mesh(new THREE.SphereGeometry(0.0125, 10, 8), skinMat);
+  noseTip.scale.set(1.18, 0.78, 0.92);
+  noseTip.position.set(0, 0.036, -0.11);
+  headGroup.add(noseTip);
+  const nose = noseBridge;
 
   // Light subtle jaw stubble shadow (authentic rugged ronin look)
   const stubble = new THREE.Mesh(
@@ -911,32 +920,41 @@ export function buildVexCharacter(
   stubble.position.set(0, 0.048, -0.015);
   stubble.rotation.y = Math.PI;
 
-  // Realistic lips
+  // Realistic soft sculpted upper/lower lips
   const lips = new THREE.Mesh(
-    new THREE.BoxGeometry(0.042, 0.012, 0.014),
-    new THREE.MeshStandardMaterial({ color: 0x9e6958, roughness: 0.68 })
+    new THREE.CapsuleGeometry(0.006, 0.028, 6, 10),
+    new THREE.MeshStandardMaterial({ color: 0x9b6454, roughness: 0.58 })
   );
-  lips.position.set(0, 0.012, -0.093);
+  lips.rotation.z = Math.PI / 2;
+  lips.scale.set(1.0, 0.85, 0.75);
+  lips.position.set(0, 0.011, -0.095);
 
-  // Realistic human eyes (sclera + dark iris + wet clearcoat cornea!)
-  const scleraMat = new THREE.MeshStandardMaterial({ color: 0xebe6e0, roughness: 0.28 });
+  // Realistic human eyes (sclera + dark iris + wet clearcoat cornea + upper eyelid crease + catchlight glint!)
+  const scleraMat = new THREE.MeshStandardMaterial({ color: 0xede7e1, roughness: 0.24 });
   const irisMat = new THREE.MeshPhysicalMaterial({
-    color: 0x201511,
-    roughness: 0.05,
+    color: 0x1b120e,
+    roughness: 0.04,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
+    clearcoatRoughness: 0.03,
   });
+  const glintMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const lidMat = new THREE.MeshStandardMaterial({ color: 0xc2957b, roughness: 0.72 });
   const createEye = (side: -1 | 1): THREE.Group => {
     const eg = new THREE.Group();
     eg.position.set(side * 0.034, 0.082, -0.089);
     const white = new THREE.Mesh(new THREE.SphereGeometry(0.014, 12, 10), scleraMat);
-    white.scale.set(1.2, 0.65, 0.55);
+    white.scale.set(1.2, 0.62, 0.55);
     const iris = new THREE.Mesh(new THREE.SphereGeometry(0.0085, 10, 8), irisMat);
-    iris.position.set(0, 0, -0.005);
-    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.008, 0.012), hairMat);
-    brow.position.set(0, 0.018, -0.005);
-    brow.rotation.z = side * -0.1;
-    eg.add(white, iris, brow);
+    iris.position.set(0, 0, -0.0055);
+    const glint = new THREE.Mesh(new THREE.SphereGeometry(0.0022, 6, 6), glintMat);
+    glint.position.set(side * 0.0025, 0.0028, -0.0128);
+    const eyelid = new THREE.Mesh(new THREE.CapsuleGeometry(0.0038, 0.025, 4, 8), lidMat);
+    eyelid.rotation.z = Math.PI / 2 + side * -0.06;
+    eyelid.position.set(0, 0.0078, -0.0075);
+    const brow = new THREE.Mesh(new THREE.CapsuleGeometry(0.0034, 0.028, 4, 8), hairMat);
+    brow.rotation.z = Math.PI / 2 + side * -0.1;
+    brow.position.set(0, 0.0185, -0.006);
+    eg.add(white, iris, glint, eyelid, brow);
     return eg;
   };
   const eyeL = createEye(-1);
@@ -1192,6 +1210,149 @@ export function buildVexCharacter(
     }
   };
 
+  const setCustomWeapon = (item: SamuraiWeaponItem) => {
+    if (currentWeaponGroup) weaponAnchor.remove(currentWeaponGroup);
+    if (currentBackGroup) {
+      backHolster.remove(currentBackGroup);
+      currentBackGroup = null;
+    }
+    const grp = new THREE.Group();
+    const elemBladeMat = new THREE.MeshPhysicalMaterial({
+      color: item.bladeColor,
+      emissive: item.emissiveColor,
+      emissiveIntensity: item.emissiveIntensity,
+      metalness: item.emissiveIntensity > 0.35 ? 0.68 : 0.92,
+      roughness: item.emissiveIntensity > 0.35 ? 0.2 : 0.14,
+      clearcoat: item.emissiveIntensity > 0.35 ? 0.45 : 0.25,
+    });
+    const elemHiltMat = new THREE.MeshStandardMaterial({
+      color: item.hiltColor,
+      roughness: 0.72,
+    });
+    const woodPoleMat = new THREE.MeshStandardMaterial({ color: 0x543622, roughness: 0.85 });
+
+    if (item.shape === 'kunai') {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.008, 6, 12), ironMat);
+      ring.position.set(0, 0, 0.16);
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.018, 0.18, 8), elemHiltMat);
+      grip.rotation.x = Math.PI / 2;
+      grip.position.set(0, 0, 0.06);
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.34, 4), elemBladeMat);
+      tip.rotation.x = -Math.PI / 2;
+      tip.scale.set(0.5, 1, 1);
+      tip.position.set(0, 0, -0.18);
+      grp.add(ring, grip, tip);
+      grp.rotation.x = 0.15;
+    } else if (item.shape === 'yari') {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.024, 1.95, 8), woodPoleMat);
+      pole.rotation.x = Math.PI / 2;
+      pole.position.set(0, 0, -0.45);
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.09, 10), brassMat);
+      collar.rotation.x = Math.PI / 2;
+      collar.position.set(0, 0, -1.42);
+      const spearHead = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.44, 4), elemBladeMat);
+      spearHead.rotation.x = -Math.PI / 2;
+      spearHead.scale.set(0.45, 1, 1);
+      spearHead.position.set(0, 0, -1.66);
+      grp.add(pole, collar, spearHead);
+      grp.rotation.x = 0.16;
+    } else if (item.shape === 'naginata') {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.025, 1.75, 8), woodPoleMat);
+      pole.rotation.x = Math.PI / 2;
+      pole.position.set(0, 0, -0.35);
+      const guard = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.018, 12), brassMat);
+      guard.rotation.x = Math.PI / 2;
+      guard.position.set(0, 0, -1.2);
+      const glaive = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.075, 0.68), elemBladeMat);
+      glaive.position.set(0, 0.02, -1.52);
+      glaive.rotation.x = -0.14;
+      grp.add(pole, guard, glaive);
+      grp.rotation.x = 0.16;
+    } else {
+      // tanto / wakizashi / katana / nodachi scaled smoothly!
+      const lenScale =
+        item.shape === 'tanto'
+          ? 0.56
+          : item.shape === 'wakizashi'
+            ? 0.78
+            : item.shape === 'nodachi'
+              ? 1.38
+              : 1.04;
+      const k = buildKatanaMesh(elemBladeMat, elemHiltMat, ironMat, brassMat, elemBladeMat, lenScale);
+      k.rotation.x = 0.24;
+      grp.add(k);
+    }
+
+    (slashArcMesh.material as THREE.MeshBasicMaterial).color.setHex(item.slashColor);
+    currentWeaponGroup = grp;
+    weaponAnchor.add(grp);
+  };
+
+  // Black Blood Flames (llamas negras de sangre) rising dynamically around player during combat!
+  const blackFlameGroup = new THREE.Group();
+  bodyGroup.add(blackFlameGroup);
+  interface BloodFlame {
+    blackMesh: THREE.Mesh;
+    crimsonMesh: THREE.Mesh;
+    angle: number;
+    radius: number;
+    speed: number;
+    phase: number;
+  }
+  const blackFlames: BloodFlame[] = [];
+  const blackFlameMat = new THREE.MeshBasicMaterial({
+    color: 0x050102,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  const crimsonFlameMat = new THREE.MeshBasicMaterial({
+    color: 0xb91c1c,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  const flameGeo = new THREE.ConeGeometry(0.11, 0.58, 6);
+  for (let i = 0; i < 16; i++) {
+    const bm = new THREE.Mesh(flameGeo, blackFlameMat);
+    const cm = new THREE.Mesh(flameGeo, crimsonFlameMat);
+    cm.scale.set(1.26, 1.12, 1.26);
+    blackFlameGroup.add(cm, bm);
+    blackFlames.push({
+      blackMesh: bm,
+      crimsonMesh: cm,
+      angle: (i / 16) * Math.PI * 2,
+      radius: 0.42 + (i % 3) * 0.17,
+      speed: 1.4 + (i % 4) * 0.35,
+      phase: i * 0.85,
+    });
+  }
+  let currentFlameLevel = 0;
+  const updateCombatFlames = (intensity: number, dt: number, now: number) => {
+    currentFlameLevel = THREE.MathUtils.damp(currentFlameLevel, intensity, 5.5, dt);
+    const active = currentFlameLevel > 0.03;
+    blackFlameGroup.visible = active;
+    if (!active) return;
+    blackFlameMat.opacity = Math.min(0.88, currentFlameLevel * 0.88);
+    crimsonFlameMat.opacity = Math.min(0.58, currentFlameLevel * 0.58);
+    const t = now * 0.0022;
+    for (const fl of blackFlames) {
+      const a = fl.angle + t * fl.speed;
+      const rise = ((t * 1.3 + fl.phase) % 1.0);
+      const y = 0.08 + rise * 1.85;
+      const sway = Math.sin(t * 4.0 + fl.phase) * 0.08;
+      const x = Math.cos(a) * (fl.radius + rise * 0.16) + sway;
+      const z = Math.sin(a) * (fl.radius + rise * 0.16);
+      const s = (1 - rise * 0.65) * (0.65 + currentFlameLevel * 0.65);
+      fl.blackMesh.position.set(x, y, z);
+      fl.blackMesh.scale.set(s * 0.85, s * 1.1, s * 0.85);
+      fl.blackMesh.rotation.z = sway * 2.2;
+      fl.crimsonMesh.position.set(x, y - 0.02, z);
+      fl.crimsonMesh.scale.set(s * 1.18, s * 1.24, s * 1.18);
+      fl.crimsonMesh.rotation.z = sway * 2.2;
+    }
+  };
+
   let timeAcc = 0;
   const applySkin = (skin: CharacterSkinId) => {
     if (skin === 'sangrienta') {
@@ -1279,6 +1440,8 @@ export function buildVexCharacter(
     auraRing,
     applySkin,
     setWeapon,
+    setCustomWeapon,
+    updateCombatFlames,
     updateBlood,
     dispose,
   };
